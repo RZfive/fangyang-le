@@ -4,6 +4,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 source "$SKILL_DIR/lib/dbz-characters.sh"
+source "$SKILL_DIR/lib/herdr-backend.sh"
 
 REQUEST=""
 MAX_MANAGERS=4
@@ -284,6 +285,12 @@ confirm_decision() { # <标题> <详情>；返回 0 继续，1 中止
     *) record_decision "$title" "用户选择中止"; return 1 ;;
   esac
 }
+
+BACKEND="$(fangyang_backend)"
+if [[ "$BACKEND" == app ]]; then
+  echo '界王拳自动编排仅支持 TUI；在 Herdr App 内请用 fanout.sh 手动分层、用 hc 派发。' >&2
+  exit 2
+fi
 
 echo "=== 界王拳模式启动 ==="
 MAIN_AGENT_NAME="$(get_main_agent_name)"

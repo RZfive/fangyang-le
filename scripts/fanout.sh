@@ -2,6 +2,14 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../lib/herdr-backend.sh"
+
+BACKEND="$(fangyang_backend)"
+if [[ "$BACKEND" == app ]]; then
+  source "$SCRIPT_DIR/../lib/herdr-app.sh"
+  fangyang_app_fanout "$@"
+  exit
+fi
 
 COUNT=4
 KIND=auto

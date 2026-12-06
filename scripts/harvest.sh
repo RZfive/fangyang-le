@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../lib/herdr-backend.sh"
+
 WAIT_MS=0
 LINES=160
 CLOSE=0
@@ -41,12 +44,30 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-MANIFEST_WS_DATA=""
-if [[ -n "$MANIFEST" ]]; then
-  if [[ ! -f "$MANIFEST" ]]; then
-    echo "manifest not found: $MANIFEST" >&2
+BACKEND="$(fangyang_backend)"
+if [[ -n "$MANIFEST" && ! -f "$MANIFEST" ]]; then
+  echo "manifest not found: $MANIFEST" >&2
+  exit 2
+fi
+if [[ -n "$MANIFEST" ]] && grep -qx '#backend=app' "$MANIFEST"; then
+  if [[ "$BACKEND" == tui ]]; then
+    echo 'This flock belongs to Herdr App. Harvest from its App session, not the TUI.' >&2
     exit 2
   fi
+  if (( ${#AGENTS[@]} > 0 )); then
+    echo 'App harvest takes only the App manifest; use hc for individual terminals.' >&2
+    exit 2
+  fi
+  source "$SCRIPT_DIR/../lib/herdr-app.sh"
+  fangyang_app_harvest "$MANIFEST" "$WAIT_MS" "$LINES" "$CLOSE" "$CLOSE_TAB"
+  exit
+elif [[ "$BACKEND" == app ]]; then
+  echo 'Herdr App needs an App manifest for harvest; use hc read <terminal> for an individual agent.' >&2
+  exit 2
+fi
+
+MANIFEST_WS_DATA=""
+if [[ -n "$MANIFEST" ]]; then
   while IFS=$'\t' read -r name pane tab ws; do
     [[ -z "$name" || "$name" == "name" ]] && continue
     [[ "$name" == \#* ]] && continue   # fanout metadata (#controller_tab_*=...)

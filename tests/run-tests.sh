@@ -247,7 +247,7 @@ export PATH
 # (agents/WorldBase run there), whose HERDR_* env vars would leak into the
 # stub-based tests. The workspace/pane/tab vars are re-exported below; scrub
 # every other herdr marker so results never depend on the launching shell.
-unset HERDR_ENV HERDR_SOCKET_PATH HERDR_BIN_PATH
+unset HERDR_ENV HERDR_SOCKET_PATH HERDR_BIN_PATH HC_TERMINAL_ID FANGYANG_HERDR_BACKEND FANGYANG_HERDR_BIN
 
 export HERDR_WORKSPACE_ID=wT
 export HERDR_PANE_ID=wT:pCTRL

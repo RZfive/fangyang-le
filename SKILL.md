@@ -25,6 +25,37 @@ rm -rf /tmp/fangyang-le
 
 `install.sh` 会复制到稳定目录后再建链接，临时目录可以删除。
 
+## 先选控制环境
+
+**在运行任何 `herdr`、`herdr-app` 或 `hc` 控制命令之前**，在当前执行任务的 shell 里运行：
+
+```bash
+bash "$SKILL_DIR/scripts/herdr-control.sh" backend
+bash "$SKILL_DIR/scripts/herdr-control.sh" --skill  # 在 app/tui 内查看对应版本的控制说明
+```
+
+| 检测结果 | AI 应走的分支 |
+|---|---|
+| `app`（有 `$HC_TERMINAL_ID`） | `herdr-app` 管可见布局，`hc` 管 agent。即使 `herdr` 也在 PATH、或同时有旧 `HERDR_*` 变量，默认仍走 App。 |
+| `tui`（没有 `$HC_TERMINAL_ID`，有 `HERDR_ENV=1` 或 `$HERDR_WORKSPACE_ID`） | 使用当前 pane 的旧 `herdr` 控制域，下面的 TUI 示例适用。 |
+| `external`（两套身份都没有） | 不按焦点猜归属。要操作 App，回到自己的 App pane；只有用户要从外部启动 TUI 时才走 headless bootstrap。 |
+
+如果用户明确说在 App，但当前 shell 只报 `tui` / `external`，先说明当前 shell 的身份不匹配，请换到 App 内重新执行；Codex 主控可从 App pane 用 `codex --no-daemon` 启动，避免命令由 core 外的 daemon 执行。不能因为 `herdr --skill` 能运行就继续操作旧会话。已明确知道是嵌套会话时可用 `FANGYANG_HERDR_BACKEND=app|tui` 指定后端；它不会伪造终端身份。`$HC_TERMINAL_ID` 是 core 的终端 ID，不是 App 的 pane ID。不要用 `status` 的焦点代替自己的终端。
+
+### Herdr App 分路
+
+本机可见 App pane 中，准备好 `herdr-app`、`hc` 和 `jq`，仍用 `fanout.sh` 和 `harvest.sh`：
+
+```bash
+bash "$SKILL_DIR/scripts/fanout.sh" --count 2 --work "并行修复" --tasks api,ui
+```
+
+1. `fanout.sh` 用 `$HC_TERMINAL_ID` 在 `herdr-app ls` 定位主控的 space，并与 `hc get` 交叉校验。羊圈建在同一个 space 的新 tab，不改主控 tab 名、不启动旧 TUI；找不到主控时直接报错。
+2. manifest 在 `.fangyang/app.*/agents.tsv`，带 `#backend=app`。每行最后一列是实际的 `hc` 终端 ID。按输出路径写各自的 `*-task.md`，用该 ID 派发，不把任务名当终端名：`hc read <terminal>` 确认就绪，`hc send <terminal> "Read <task-file>. Stay in scope. Do not commit."`，再用 `hc wait <terminal>` 和 `hc read --lines 160 <terminal>`。遇到授权弹窗先请用户处理，不使用 `hc send --force`。
+3. `harvest.sh --manifest <App manifest>` 默认保留现场；用户确认后才加 `--close-tab`，它只关闭 manifest 的 worker panes，不关闭同 tab 内其他内容。自行退出的程序可能已被 App 自动移除 pane。
+
+App 分路当前支持本机的独立 tab 和两行网格；不支持 `--workspace`、`--in-tab`、`--dbz-*` 及界王拳自动编排。要分层时，在各 Manager 自己的 App pane 再用 `fanout.sh --label "<Manager> · <模块>"` 建独立 Worker 圈，使用各自的 manifest；不要套用下面的 TUI 命令。Codex 由脚本以 `--no-daemon` 启动，保证命令留在 App core。
+
 ## 什么时候用
 
 适合：
@@ -56,7 +87,7 @@ rm -rf /tmp/fangyang-le
 11. **收割后保留羊圈。** 任务结束先不关 pane/tab，让用户随时点开羊圈查看每只羊的现场和产出；主控完成审查、统一验证、汇报之后，**提示用户羊圈还开着**，等用户确认审查完毕才关闭羊圈。绝不收割完就悄悄拆圈。
 12. **同 workspace 多主控隔离，互不相窜。** 羊名一律自动带主控前缀 `<owner slug>-<任务名>`（如 `night-owl-lsp`；herdr 只接受 ASCII 小写 agent 名，中文主控名映射为固定英文 slug，自定义 `--owner` 剥离非 ASCII、为空时兜底 `herd`），不同主控的羊永不重名；撞名（同主控二圈同名任务、或显式 `--owner` 撞车）自动加 `-2/-3` 后缀；manifest 同名不覆盖（自动加 tab id 后缀）。prompt/wait/read/收割全部走 manifest 里记录的带前缀羊名，不会读到别的圈的羊。tab 标签仍显示中文主控名（`夜枭的羊圈 · …`）。
 
-## 快速口令
+## TUI 快速口令
 
 用户说“放羊”或“并发做”时，按这个顺序执行：
 
@@ -70,7 +101,7 @@ rm -rf /tmp/fangyang-le
 8. 汇报（含各羊完成情况），并提示用户：羊圈还开着，可自行查看。
 9. 用户确认审查完毕后，再关闭羊圈；用户明确要求时才 commit。
 
-## 界王拳模式（三层编排，七龙珠命名）
+## 界王拳模式（三层编排，七龙珠命名，以下命令仅用于 TUI）
 
 单层放羊适合 2–6 个独立任务；当一个任务需要 **10 个以上工作单元**、且能干净地分成几个互不重叠的大模块时，用三层编排：
 
@@ -207,9 +238,9 @@ bash scripts/dbz-roster.sh --count 3 --tier worker  --used-from "$TASKS_DIR" --e
 
 fanout 只有带 `--dbz-tier manager|worker --dbz-owner <主 Agent 名>` 时才走这套命名；不带参数时仍用普通放羊的 `owner-task` 命名。
 
-## Herdr 常用命令速查
+## Herdr TUI 常用命令速查
 
-> 不确定当前版本语法时，先运行 `herdr --skill`，它会输出给 AI 使用的 herdr 控制说明。
+> 先按「先选控制环境」识别后端。以下 `herdr ...` 只供 TUI 使用；App 用上面的分路和 `herdr-app --skill` / `hc --skill`。
 
 ### 环境与查看
 
@@ -373,7 +404,7 @@ Do not commit. Report changed files, tests, and gaps.
   --cwd "$PWD"
 ```
 
-脚本会创建 tab、网格 pane、启动 agent，并打印每个 agent 的名字和 pane id。羊圈建在主控自己的 `$HERDR_WORKSPACE_ID` 里，不跨 workspace；在 herdr pane 外执行时进入外部放羊模式：自动安装/启动 herdr 并新建专属牧场 workspace（见下文"外部放羊"）。
+脚本会按环境创建 tab 和网格 pane，并启动 agent。App 的地址和限制见「Herdr App 分路」；TUI 羊圈建在主控自己的 `$HERDR_WORKSPACE_ID` 里。不在两套环境内且明确要启动 TUI 时，才进入下文的外部放羊模式。
 
 主控留在原 tab；新 tab 的标签默认是：
 
@@ -385,7 +416,7 @@ Do not commit. Report changed files, tests, and gaps.
 
 同时 `fanout.sh` 会把**主控自己的 tab** 同步改名为 `<owner> · <work>`（如 `夜枭 · P2 补齐`），原名写入 manifest 元数据；`harvest.sh --close-tab` 关圈时自动恢复。多个主控并行时，谁的 tab 对应哪个羊圈一眼可辨。改名失败或不在 herdr pane 里时只降级提示，不影响放羊（外部放羊模式没有主控 tab，直接跳过改名）。
 
-**外部放羊（在 herdr pane 外跑 `fanout.sh`）：** 没检测到 `HERDR_WORKSPACE_ID` 时不再直接报错，而是自动 bootstrap——先跑 `scripts/ensure-herdr.sh` 确保 herdr CLI 和 headless `herdr server` 可用（已有则复用、缺失则安装/拉起并等待就绪），再新建 `<owner>的牧场 · <work>` 专属 workspace 当羊圈。差异：
+**外部 TUI 放羊：** 未检测到 App 身份，且 TUI 羊圈未指定 workspace 时，`fanout.sh` 可以自动 bootstrap——先跑 `scripts/ensure-herdr.sh` 确保 herdr CLI 和 headless `herdr server` 可用（已有则复用、缺失则安装/拉起并等待就绪），再新建 `<owner>的牧场 · <work>` 专属 workspace 当羊圈。差异：
 
 - `--owner` 缺省仍从西部名池随机分配；显式 `--owner` 照常生效
 - 没有 herdr pane 可探测 kind，`--kind` 缺省按环境嗅探兜底（`CLAUDECODE`/`CLAUDE_CODE_ENTRYPOINT`→claude、`CODEX_HOME`/`CODEX_SANDBOX`→codex、`OPENCODE_BIN`/`OPENCODE_CONFIG_DIR`→opencode，最后兜底 claude）；建议显式传 `--kind`
@@ -686,6 +717,8 @@ git commit -m "<type>(<scope>): <summary>"
 ## 脚本
 
 - `scripts/fanout.sh`：创建 tab、网格 pane、启动 N 个 agent；同步把主控 tab 改名 `<owner> · <work>`；在 herdr pane 外执行时自动 bootstrap（装 herdr、起 headless server、建专属牧场 workspace），`--no-bootstrap` 可关闭
+- `scripts/herdr-control.sh`：按当前 shell 身份输出 `app` / `tui` / `external`，`--skill` 读取对应控制手册
+- `lib/herdr-app.sh`：App 的布局、终端 ID manifest 和收割分路；不触发 TUI bootstrap
 - `scripts/ensure-herdr.sh`：确保 herdr CLI 与 headless `herdr server` 可用（已有则复用、缺失则安装/拉起），幂等；供 fanout.sh 外部模式调用，也可单独执行
 - `scripts/kaio-ken-orchestrate.sh`：界王拳三层编排**自动化备选**（主路径是主控手工编排，见「怎么开」）——启动即把主控 workspace 改名「<主角> · <工作名>」（原标签存 `.origin-workspace`、EXIT 自动恢复、已带界王拳标签则跳过防嵌套覆盖）、建专属 workspace、固化 SPEC（`--spec` 或推断草稿）、按通用模板分解 Manager 任务、一次 fanout 把全部 Manager 并列进指挥部 tab、派发、Loop 监控、收割 + `--verify` 质量门、Goal 模式自动返工，最后聚合报告
 - `scripts/dbz-roster.sh`：按一线/二线/三线领不重复的七龙珠角色 slug（`--count --tier --used-from --exclude --explain`）

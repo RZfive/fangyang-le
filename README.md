@@ -64,6 +64,16 @@ git push -u origin main
 
 ## 快速使用
 
+### Herdr App 还是 TUI？
+
+先设置 `SKILL_DIR="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}/fangyang-le"`，在主控所在的终端执行 `bash "$SKILL_DIR/scripts/herdr-control.sh" backend`；`--skill` 会给 AI 输出该环境的控制手册。
+
+- **Herdr App / Desktop**：有 `HC_TERMINAL_ID` 时优先识别为 App。`herdr-app` 管窗口、space、tab 和 pane，`hc` 管 agent。不要在 App 中用旧 `herdr --skill` 推断当前控制域；两个产品可以同时安装。
+- **旧 Herdr TUI**：有 `HERDR_ENV=1` 或 `HERDR_WORKSPACE_ID`，但没有 `HC_TERMINAL_ID`。用 `herdr` 操作当前会话。
+- **外部 shell**：两者都没有。要控制 App 请回到自己的 App pane 运行；从外部建 headless TUI 是另一种独立用法。
+
+同一个 `fanout.sh` 会自动分路。App 分路需要 `jq`，会在主控自己的本机 space 开新 tab，不按窗口焦点猜归属，也不 bootstrap TUI。使用 `.fangyang/app.*/agents.tsv` 中最后一列的终端 ID 执行 `hc send`、`hc wait`、`hc read`；用 `harvest.sh --manifest <文件>` 收割，默认不关 pane。App 支持普通放羊和手动分层，不支持 TUI 的 `--workspace`、原 tab 改名、`--in-tab` 或界王拳自动编排。完整步骤见 `SKILL.md`。
+
 ### 普通放羊（单层）
 
 适合 2-6 个独立任务的并行执行：
@@ -77,7 +87,7 @@ SKILL_DIR="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}/fangyang-le"
   --tasks lsp,ui,bench,docs
 ```
 
-### 🥋 界王拳模式（七龙珠三层架构）
+### 🥋 界王拳自动编排（旧 TUI）
 
 适合超大型任务（10+ 个工作单元）的分层并行编排，采用七龙珠主题的角色命名：
 
@@ -154,7 +164,7 @@ SKILL_DIR="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}/fangyang-le"
 
 - 不要写死任何本地固定路径。
 - 所有脚本都从自身所在目录解析路径。
-- `herdr --skill` 可查看当前版本的 herdr AI 控制说明。
+- `bash "$SKILL_DIR/scripts/herdr-control.sh" --skill` 按当前环境查看控制说明。
 
 ## 友链
 

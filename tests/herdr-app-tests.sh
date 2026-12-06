@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+TEST_DIR="$(mktemp -d "${TMPDIR:-/tmp}/fangyang-app-test.XXXXXX")"
+TEST_DIR="$(cd "$TEST_DIR" && pwd -P)"
+trap 'rm -rf "$TEST_DIR"' EXIT
+export TEST_DIR HOME="$TEST_DIR/home"
+export PATH="$TEST_DIR/bin:$PATH"
+unset HERDR_ENV HERDR_WORKSPACE_ID HERDR_BIN_PATH FANGYANG_HERDR_BIN FANGYANG_HERDR_BACKEND HC_TERMINAL_ID
+mkdir -p "$TEST_DIR/bin" "$TEST_DIR/repo with spaces" "$HOME"
+
+cat > "$TEST_DIR/bin/herdr" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$TEST_DIR/tui.log"
+printf 'TUI skill\n'
+STUB
+
+cat > "$TEST_DIR/bin/hc" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+printf '%s\n' "$*" >> "$TEST_DIR/core.log"
+case "$1" in
+  --skill) echo 'Core skill' ;;
+  get)
+    tab=tbFold
+    status=idle
+    case "$3" in
+      t1) tab=tbOwn ;;
+      t3) [[ ! -e "$TEST_DIR/working" ]] || status=working ;;
+    esac
+    [[ ! -e "$TEST_DIR/wrong-core" ]] || tab=tbOther
+    jq -cn --arg address "$3" --arg tab "$tab" --arg status "$status" \
+      '{address:$address, state:"live", status:{app:"codex",state:$status}, labels:{"herdr.space":"spOwn","herdr.tab":$tab}}' ;;
+  read) echo "output from $4" ;;
+  wait) echo ready ;;
+  *) exit 99 ;;
+esac
+STUB
+
+cat > "$TEST_DIR/bin/herdr-app" <<'STUB'
+#!/usr/bin/env bash
+set -eu
+jq -cn --args '$ARGS.positional' -- "$@" >> "$TEST_DIR/app.log"
+case "$1 ${2:-}" in
+  '--skill ') echo 'App skill' ;;
+  'ls ')
+    [[ ! -e "$TEST_DIR/offline" ]] || exit 1
+    jq -cn --argjson count "$(cat "$TEST_DIR/count" 2>/dev/null || echo 1)" '[range(2; $count + 1) | {terminal:"t\(.)",pane:"p\(.)"}] as $workers
+      | {spaces:[{id:"spFocused",active:true,machine:null,tabs:[{id:"tbFocused",terminals:[{terminal:"t99",pane:"p99"}]}]},
+        {id:"spOwn",active:false,machine:null,tabs:[{id:"tbOwn",terminals:[{terminal:"t1",pane:"p1"}]},
+          {id:"tbFold",terminals:$workers}]}]}' ;;
+  'do tab.new'|'do pane.split')
+    if [[ "$2" == tab.new ]]; then
+      count=2
+    else
+      count=$(( $(cat "$TEST_DIR/count") + 1 ))
+    fi
+    printf '%s\n' "$count" > "$TEST_DIR/count"
+    jq -cn --arg pane "p$count" --arg terminal "t$count" '{pane:$pane,terminal:$terminal}' ;;
+  'do pane.close') echo '{}' ;;
+  *) exit 99 ;;
+esac
+STUB
+
+cat > "$TEST_DIR/bin/codex" <<'STUB'
+#!/usr/bin/env bash
+exit 99
+STUB
+chmod +x "$TEST_DIR/bin/"*
+
+control() { bash "$REPO_DIR/scripts/herdr-control.sh" "$@"; }
+fanout() { bash "$REPO_DIR/scripts/fanout.sh" --cwd "$TEST_DIR/repo with spaces" "$@"; }
+harvest() { bash "$REPO_DIR/scripts/harvest.sh" "$@"; }
+reject() {
+  if "$@"; then
+    printf 'Expected failure: %s\n' "$*" >&2
+    return 1
+  fi
+}
+
+[[ "$(control backend)" == external ]]
+export HERDR_ENV=1 HERDR_WORKSPACE_ID=wLegacy
+[[ "$(control backend)" == tui && "$(control --skill)" == 'TUI skill' ]]
+export HC_TERMINAL_ID=t1
+[[ "$(control backend)" == app && "$(control --skill)" == $'App skill\n\nCore skill' ]]
+[[ "$(FANGYANG_HERDR_BACKEND=tui control backend)" == tui ]]
+: > "$TEST_DIR/tui.log"
+
+fanout --count 3 --tasks api,ui,tests --work 'fix app' > "$TEST_DIR/out"
+manifest="$(LC_ALL=C sed -n 's/^manifest:  //p' "$TEST_DIR/out")"
+[[ -f "$manifest" && "$manifest" == "$TEST_DIR/repo with spaces/.fangyang/app."*/agents.tsv ]]
+grep -qx '#backend=app' "$manifest"
+grep -qx $'api\tp2\ttbFold\tspOwn\tt2' "$manifest"
+grep -qx $'ui\tp3\ttbFold\tspOwn\tt3' "$manifest"
+grep -qx $'tests\tp4\ttbFold\tspOwn\tt4' "$manifest"
+jq -es --arg cwd "$TEST_DIR/repo with spaces" '
+  map(select(.[0] == "do")) | length == 3 and
+  (.[0][2:10] == ["--space","spOwn","--name","主控的羊圈 · fix app","--folder",$cwd,"--argv",.[0][9]]) and
+  (.[0][-2:] == ["--focus","false"]) and
+  (.[0][9] | fromjson | .[4] == $cwd and (.[5] | endswith("/codex"))) and
+  (.[0][9] | fromjson | .[-1] == "--no-daemon") and
+  (.[1][2:6] == ["--pane","p2","--direction","right"]) and (.[2][2:6] == ["--pane","p2","--direction","down"])' "$TEST_DIR/app.log" >/dev/null
+
+harvest --manifest "$manifest" --wait 1200 > "$TEST_DIR/harvest"
+grep -qx 'wait --timeout 2 t2' "$TEST_DIR/core.log"
+grep -qx 'output from t3' "$TEST_DIR/harvest"
+! grep -q 'pane.close' "$TEST_DIR/app.log"
+touch "$TEST_DIR/working"
+reject harvest --manifest "$manifest" --close-tab > /dev/null
+! grep -q 'pane.close' "$TEST_DIR/app.log"
+rm "$TEST_DIR/working"
+harvest --manifest "$manifest" --close-tab > /dev/null
+[[ $(grep -c 'pane.close' "$TEST_DIR/app.log") -eq 3 ]]
+! grep -q 'tab.close' "$TEST_DIR/app.log"
+
+printf 'name\tpane\ttab\tworkspace\n' > "$TEST_DIR/legacy.tsv"
+reject harvest --manifest "$TEST_DIR/legacy.tsv"
+reject bash "$REPO_DIR/scripts/ensure-herdr.sh"
+reject bash "$REPO_DIR/scripts/kaio-ken-orchestrate.sh" --request 'test' --cwd "$TEST_DIR/repo with spaces"
+reject fanout --workspace spFocused
+reject fanout --count 2 --tasks api,api
+HC_TERMINAL_ID=t999 reject fanout --count 2
+touch "$TEST_DIR/wrong-core"
+reject fanout --count 2
+rm "$TEST_DIR/wrong-core"
+touch "$TEST_DIR/offline"
+reject fanout --count 2
+[[ ! -s "$TEST_DIR/tui.log" ]]
+printf 'ALL HERDR APP TESTS PASSED\n'

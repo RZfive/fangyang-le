@@ -5,6 +5,8 @@ description: 当用户说"界王拳"时，主 Agent 进入需求探讨模式，�
 
 # 界王拳启动器
 
+先用 `bash "$SKILL_DIR/scripts/herdr-control.sh" backend` 识别环境。以下自动编排仅用于旧 TUI；在 Herdr App 中按 `SKILL.md` 的「Herdr App 分路」手动分层，不要启动旧 `herdr` 补环境。
+
 ## 何时触发
 
 用户说以下任何一种说法时，立即进入本 Skill：

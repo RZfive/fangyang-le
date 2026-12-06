@@ -16,12 +16,20 @@ set -euo pipefail
 #   FANGYANG_HERDR_SERVER_LOG   server log path (default: ~/.config/herdr/)
 #   FANGYANG_SERVER_START_WAIT  seconds to wait for readiness (default: 30)
 
-HERDR="${FANGYANG_HERDR_BIN:-herdr}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/../lib/herdr-backend.sh"
+BACKEND="$(fangyang_backend)"
+if [[ "$BACKEND" == app ]]; then
+  echo 'Herdr App uses herdr-app and hc; do not bootstrap the legacy TUI here.' >&2
+  exit 2
+fi
+
+HERDR="${FANGYANG_HERDR_BIN:-${HERDR_BIN_PATH:-herdr}}"
 WAIT_S="${FANGYANG_SERVER_START_WAIT:-30}"
 
 log() { printf 'ensure-herdr: %s\n' "$*"; }
 
-herdr_on_path() { command -v "$HERDR" >/dev/null 2>&1; }
+herdr_on_path() { type -P "$HERDR" >/dev/null 2>&1; }
 
 # Already inside a herdr pane: nothing to bootstrap (herdr blocks nested
 # launches anyway, and the server is obviously up).
@@ -68,9 +76,9 @@ if ! herdr_on_path; then
     log "herdr was installed but is still not on PATH; open a new shell and retry, or add it manually" >&2
     exit 1
   fi
-  log "herdr installed: $(command -v "$HERDR")"
+  log "herdr installed: $(type -P "$HERDR")"
 else
-  log "herdr CLI found: $(command -v "$HERDR")"
+  log "herdr CLI found: $(type -P "$HERDR")"
 fi
 
 # --- 2) server ---------------------------------------------------------------

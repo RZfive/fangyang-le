@@ -84,4 +84,4 @@ fi
 echo
 echo "installed: $DEST"
 echo "SKILL_DIR=$DEST"
-echo "Run 'herdr --skill' for current herdr syntax. Restart the agent if the skill does not appear."
+echo "Run bash \"\$SKILL_DIR/scripts/herdr-control.sh\" --skill for this session's Herdr controls. Restart the agent if the skill does not appear."
