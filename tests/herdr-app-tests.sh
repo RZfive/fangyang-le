@@ -30,8 +30,9 @@ case "$1" in
       t3) [[ ! -e "$TEST_DIR/working" ]] || status=working ;;
     esac
     [[ ! -e "$TEST_DIR/wrong-core" ]] || tab=tbOther
+    [[ ! -e "$TEST_DIR/caller-shell" || "$3" != t1 ]] || status=""
     jq -cn --arg address "$3" --arg tab "$tab" --arg status "$status" \
-      '{address:$address, state:"live", status:{app:"codex",state:$status}, labels:{"herdr.space":"spOwn","herdr.tab":$tab}}' ;;
+      '{address:$address, state:"live", status:(if $status == "" then null else {app:"codex",state:$status} end), labels:{"herdr.space":"spOwn","herdr.tab":$tab}}' ;;
   read) echo "output from $4" ;;
   wait) echo ready ;;
   *) exit 99 ;;
@@ -121,6 +122,12 @@ reject bash "$REPO_DIR/scripts/kaio-ken-orchestrate.sh" --request 'test' --cwd "
 reject fanout --workspace spFocused
 reject fanout --count 2 --tasks api,api
 HC_TERMINAL_ID=t999 reject fanout --count 2
+: > "$TEST_DIR/app.log"
+touch "$TEST_DIR/caller-shell"
+reject fanout --count 2 --kind codex 2> "$TEST_DIR/caller-shell-out"
+grep -qF 'no agent in the caller pane' "$TEST_DIR/caller-shell-out"
+jq -es 'all(.[]; .[0] != "do")' "$TEST_DIR/app.log" >/dev/null
+rm "$TEST_DIR/caller-shell"
 touch "$TEST_DIR/wrong-core"
 reject fanout --count 2
 rm "$TEST_DIR/wrong-core"

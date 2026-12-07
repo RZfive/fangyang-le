@@ -19,7 +19,7 @@ fangyang_app_terminal() {
 
 fangyang_app_fanout() {
   local count=4 kind=auto label="" owner=主控 work=并行任务 cwd="$PWD" tasks="" tasks_dir=".fangyang"
-  local option caller location space tab controller worker_bin argv name used=" " index cols
+  local option caller location space tab controller controller_kind worker_bin argv name used=" " index cols
   local reply terminal pane anchor direction manifest first_terminal
   local -a names=() top_panes=() launch=()
 
@@ -79,8 +79,11 @@ fangyang_app_fanout() {
   jq -e '.state == "live"' <<< "$controller" >/dev/null || {
     fangyang_app_error 'the caller terminal is no longer live'; return 2;
   }
-  if [[ "$kind" == auto ]]; then kind="$(jq -r '.status.app // empty' <<< "$controller")"; fi
-  [[ "$kind" =~ ^[a-z][a-z0-9_-]*$ ]] || { fangyang_app_error 'cannot detect agent kind; pass --kind explicitly'; return 2; }
+  controller_kind="$(jq -er '.status.app | strings | select(length > 0)' <<< "$controller")" || {
+    fangyang_app_error 'no agent in the caller pane; run fanout from the existing controller agent (Codex: codex --no-daemon)'; return 2;
+  }
+  if [[ "$kind" == auto ]]; then kind="$controller_kind"; fi
+  [[ "$kind" =~ ^[a-z][a-z0-9_-]*$ ]] || { fangyang_app_error 'invalid agent kind'; return 2; }
   case "$kind" in
     claude-code) kind=claude ;;
     cursor) kind=agent ;;

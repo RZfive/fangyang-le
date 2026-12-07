@@ -130,6 +130,7 @@ PY
     ;;
   "agent get")
     if [ -n "${HERDR_PANE_ID:-}" ] && [ "$3" = "$HERDR_PANE_ID" ]; then
+      [ ! -f "$TEST_DIR/caller_shell" ] || exit 1
       echo '{"result":{"agent":{"agent":"claude"}}}'
     else
       echo "{\"result\":{\"agent\":{\"agent\":\"$3\",\"agent_status\":\"idle\",\"pane_id\":\"wT:pA1\"}}}"
@@ -495,10 +496,11 @@ assert_contains "bootstrapped the server"        "$TEST_DIR/t15-out.txt" "ensure
 assert_contains "prints external note"           "$TEST_DIR/t15-out.txt" "external:"
 assert_contains "creates a ranch workspace"      "$LOG" "workspace create --cwd"
 assert_contains "ranch label uses 牧场"           "$LOG" "的牧场 · 外部试点"
-assert_contains "pen tab inside the ranch ws"    "$LOG" "tab create --workspace wRANCH"
+assert_contains "uses the ranch's first tab"    "$LOG" "tab rename wRANCH:t0"
+assert_not_contains "no extra tab created"      "$LOG" "tab create"
+assert_contains "worker starts in the root pane" "$T15_MANIFEST" $'wRANCH:p0\twRANCH:t0\twRANCH'
 assert_contains "kind falls back to claude"      "$TEST_DIR/t15-out.txt" "external fallback"
 assert_contains "starts claude sheep"            "$LOG" "x1 --kind claude"
-assert_not_contains "no controller tab rename"   "$LOG" "tab rename"
 assert_not_contains "no controller tab metadata" "$T15_MANIFEST" "#controller_tab"
 assert_contains "manifest records ranch ws"      "$T15_MANIFEST" "wRANCH"
 
@@ -698,6 +700,9 @@ T24_STARTED="$(grep -c . "$TEST_DIR/started_agents" 2>/dev/null || true)"
 [ "${T24_STARTED:-0}" -eq 2 ] && pass "two DBZ managers started" \
   || fail "expected 2 started agents, got ${T24_STARTED:-0}"
 assert_not_contains "no interactive prompts in auto mode" "$TEST_DIR/t24-out.txt" "[preset]"
+assert_contains "HQ uses the new workspace's first tab" "$LOG" "tab rename wRANCH:t0"
+assert_contains "first Manager uses the root pane" "$LOG" "--pane wRANCH:p0"
+assert_not_contains "no extra HQ tab created" "$LOG" "tab create"
 
 echo "== T25: --auto-mode 0 无 tty 时降级为自动继续并留痕 =="
 WS25="$TEST_DIR/kaio25"
@@ -740,7 +745,7 @@ if KAIO_KEN_CONFIRM_ANSWERS=y,n bash "$KAIO" --request "开发一个全栈应用
 else
   [ "$?" -eq 3 ] && pass "second confirmation abort exits 3" || fail "second abort wrong exit"
 fi
-assert_contains "workspace created before second gate" "$LOG" "workspace create"
+assert_not_contains "no workspace created after second gate abort" "$LOG" "workspace create"
 assert_not_contains "no manager started after second gate" "$LOG" "agent start"
 assert_contains "second gate abort explained" "$TEST_DIR/t27-out.txt" "未启动任何 agent"
 T27_TASK_DIR="$(ls -d "$WS27"/.fangyang/kaio-ken-* 2>/dev/null | head -n 1)"
@@ -1178,6 +1183,18 @@ else
 fi
 assert_contains "manager sheet teaches multi-state wait" \
   "$REPO_DIR/templates/manager-task.md" "--until idle --until done --until blocked"
+
+echo "== T43: a TUI shell cannot act as a controller =="
+mkdir -p "$TEST_DIR/repo43"
+: > "$LOG"
+touch "$TEST_DIR/caller_shell"
+if bash "$REPO_DIR/scripts/fanout.sh" --cwd "$TEST_DIR/repo43" --kind claude \
+    > "$TEST_DIR/t43-out.txt" 2>&1; then
+  fail "a shell pane started workers with an explicit --kind"
+fi
+assert_contains "reports missing controller agent" "$TEST_DIR/t43-out.txt" "no agent in the caller pane"
+assert_not_contains "no tab created from the shell" "$LOG" "tab create"
+assert_not_contains "no agent started from the shell" "$LOG" "agent start"
 
 rm -f "$TEST_DIR/track_agents" "$TEST_DIR/write_reports"
 echo

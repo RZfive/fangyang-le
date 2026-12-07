@@ -42,6 +42,8 @@ bash "$SKILL_DIR/scripts/herdr-control.sh" --skill  # 在 app/tui 内查看对�
 
 如果用户明确说在 App，但当前 shell 只报 `tui` / `external`，先说明当前 shell 的身份不匹配，请换到 App 内重新执行；Codex 主控可从 App pane 用 `codex --no-daemon` 启动，避免命令由 core 外的 daemon 执行。不能因为 `herdr --skill` 能运行就继续操作旧会话。已明确知道是嵌套会话时可用 `FANGYANG_HERDR_BACKEND=app|tui` 指定后端；它不会伪造终端身份。`$HC_TERMINAL_ID` 是 core 的终端 ID，不是 App 的 pane ID。不要用 `status` 的焦点代替自己的终端。
 
+**复用当前 Agent 当主控。** 从它自己的 pane 直接运行 `fanout.sh`。App 的 `HC_TERMINAL_ID` 和 TUI 的 `HERDR_PANE_ID` 也会分配给普通 shell，因此脚本还会确认该 pane 中有运行中的 Agent，`--kind` 只指定 Worker 类型。如果身份缺失、命令沙箱无法连接控制 socket，或主控已退出，先恢复当前会话的访问或请用户在 Herdr 的 Agent pane 里重新发起。不要新建「主控」tab 跑一个 `zsh` 或 bootstrap wrapper 来转发 `fanout.sh`，也不要在 App 请求中自动切回旧 TUI。
+
 ### Herdr App 分路
 
 本机可见 App pane 中，准备好 `herdr-app`、`hc` 和 `jq`，仍用 `fanout.sh` 和 `harvest.sh`：
@@ -131,9 +133,7 @@ App 分路当前支持本机的独立 tab 和两行网格；不支持 `--workspa
 
 **第二步（主路径）：主 Agent 手工编排**。`kaio-ken-orchestrate.sh` 的自动分解器是**通用章节模板**（`lib/decompose.sh` 按任务类型套模板），对具体领域/代码库的分解经常不贴合——实际跑界王拳的**主路径是主控按本 skill 纪律手工执行同等步骤**，每步落盘留痕：
 
-1. 建专属 workspace（不碰主控原有工作区）：
-   `herdr workspace create --label "<主控角色名>的界王拳 · <工作名>" --cwd "$PWD" --no-focus`
-   并把自己的 workspace 改名配对（`<主角> · <工作名>`，与子 workspace「<主角>的界王拳 · <工作名>」成对——谁是本尊、哪圈是兵一眼可分；记下原标签，收尾后改回）：
+1. 把主控所在的 workspace 改名配对（`<主角> · <工作名>`，记下原标签，收尾后改回）。专属 workspace 由第 4 步的 fanout 创建，首个 tab 直接用作指挥部：
    `herdr workspace rename "$HERDR_WORKSPACE_ID" "<主控角色名> · <工作名>"`
 2. 建任务目录 `.fangyang/kaio-ken-<ts>/`，把 SPEC 固化成 `SPEC.md`，决策写入 `.decisions.log`
 3. 领角色：`dbz-roster.sh --count N --tier manager|worker --used-from "$TASK_DIR"`
@@ -143,7 +143,7 @@ App 分路当前支持本机的独立 tab 和两行网格；不支持 `--workspa
      --label "<主控角色名>的界王拳指挥部 · <工作名>" \
      --dbz-tier manager --dbz-owner <主控slug> --dbz-parent <主控slug> \
      --dbz-root <主控slug> --tasks <manager1,manager2,manager3> \
-     --workspace "$HERDR_WORKSPACE_ID" --cwd "$PWD" \
+     --new-workspace "<主控角色名>的界王拳 · <工作名>" --cwd "$PWD" \
      --tasks-dir "$TASK_DIR" --no-controller-rename
    ```
 5. 照 `templates/manager-task.md` 给每个 Manager 写任务书（Worker fanout 命令已内嵌：独立 Worker 圈 tab，`--label` 固定标「<Manager> · <模块>」+ 绝对 cwd），`herdr agent prompt` 逐个派发
@@ -416,7 +416,7 @@ Do not commit. Report changed files, tests, and gaps.
 
 同时 `fanout.sh` 会把**主控自己的 tab** 同步改名为 `<owner> · <work>`（如 `夜枭 · P2 补齐`），原名写入 manifest 元数据；`harvest.sh --close-tab` 关圈时自动恢复。多个主控并行时，谁的 tab 对应哪个羊圈一眼可辨。改名失败或不在 herdr pane 里时只降级提示，不影响放羊（外部放羊模式没有主控 tab，直接跳过改名）。
 
-**外部 TUI 放羊：** 未检测到 App 身份，且 TUI 羊圈未指定 workspace 时，`fanout.sh` 可以自动 bootstrap——先跑 `scripts/ensure-herdr.sh` 确保 herdr CLI 和 headless `herdr server` 可用（已有则复用、缺失则安装/拉起并等待就绪），再新建 `<owner>的牧场 · <work>` 专属 workspace 当羊圈。差异：
+**外部 TUI 放羊：** 用户明确选择从外部启动 TUI、且未指定 workspace 时，`fanout.sh` 先跑 `scripts/ensure-herdr.sh` 确保 herdr CLI 和 headless `herdr server` 可用（已有则复用、缺失则安装/拉起并等待就绪），再新建 `<owner>的牧场 · <work>` 专属 workspace。创建 workspace 自带的首个 tab 直接用作羊圈。差异：
 
 - `--owner` 缺省仍从西部名池随机分配；显式 `--owner` 照常生效
 - 没有 herdr pane 可探测 kind，`--kind` 缺省按环境嗅探兜底（`CLAUDECODE`/`CLAUDE_CODE_ENTRYPOINT`→claude、`CODEX_HOME`/`CODEX_SANDBOX`→codex、`OPENCODE_BIN`/`OPENCODE_CONFIG_DIR`→opencode，最后兜底 claude）；建议显式传 `--kind`
@@ -465,7 +465,7 @@ herdr agent start --help
 Workspace 纪律：
 
 1. 羊圈 tab、所有 pane、所有 agent 都建在主控自己的 `$HERDR_WORKSPACE_ID`
-2. `fanout.sh` 不带 `--workspace` 时自动锁定主控 workspace；在 herdr pane 外（环境变量缺失）自动 bootstrap：装好并启动 herdr 后新建**专属牧场 workspace**（`<owner>的牧场 · <work>`，绝不复用 focused/shared workspace）；传 `--no-bootstrap` 关闭并恢复直接报错
+2. `fanout.sh` 默认锁定主控 workspace。专属 TUI workspace 用 `--new-workspace LABEL` 创建，首个 tab 用作羊圈；外部 TUI bootstrap 同样复用首个 tab。
 3. 显式 `--workspace` 与主控 workspace 不同时会打 WARNING——仅限用户明确要求跨界时使用
 4. `harvest.sh` 发现 manifest 记录的 workspace 与当前 shell 不一致时会警告跨 workspace 收割，应回到起羊的 workspace 重新收割
 

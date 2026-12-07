@@ -23,6 +23,8 @@ WORK=""
 TASKS=""
 FOCUS=0
 WORKSPACE="${HERDR_WORKSPACE_ID:-}"
+WORKSPACE_EXPLICIT=0
+NEW_WORKSPACE_LABEL=""
 TASKS_DIR=""
 IN_TAB=0
 BOOTSTRAP=1
@@ -59,6 +61,10 @@ Options:
                    sharing one workspace/repo never mix, with -2/-3 suffixes on
                    exact-name collisions
   --cwd PATH       Working directory for the tab (default: current directory)
+  --new-workspace LABEL
+                   Create a dedicated TUI workspace and use its first tab
+                   for the workers; cannot combine with --workspace or --in-tab
+  --no-bootstrap   Require a TUI pane or explicit --workspace outside Herdr
   --tasks-dir PATH Directory for task files + manifest (default: <cwd>/.fangyang).
                    A relative PATH is resolved against --cwd, never against the
                    caller's PWD, so a sub-level manager always writes task files
@@ -110,7 +116,10 @@ while [[ $# -gt 0 ]]; do
     --dbz-owner) DBZ_OWNER="$2"; shift 2 ;;
     --dbz-parent) DBZ_PARENT="$2"; shift 2 ;;
     --dbz-root) DBZ_ROOT="$2"; shift 2 ;;
-    --workspace) WORKSPACE="$2"; shift 2 ;;
+    --workspace) WORKSPACE="$2"; WORKSPACE_EXPLICIT=1; shift 2 ;;
+    --new-workspace)
+      [[ $# -ge 2 && -n "$2" ]] || { echo '--new-workspace needs a label.' >&2; exit 2; }
+      NEW_WORKSPACE_LABEL="$2"; shift 2 ;;
 
     --no-bootstrap) BOOTSTRAP=0; shift ;;
 
@@ -187,6 +196,10 @@ fi
 CWD="$(cd "$CWD" && pwd)"
 WORK="${WORK:-并行任务}"
 
+if [[ -n "$NEW_WORKSPACE_LABEL" ]] && (( WORKSPACE_EXPLICIT || IN_TAB )); then
+  echo '--new-workspace cannot be combined with --workspace or --in-tab.' >&2
+  exit 2
+fi
 if (( IN_TAB == 1 )); then
   if [[ -z "${HERDR_PANE_ID:-}" || -z "${HERDR_TAB_ID:-}" ]]; then
     echo "--in-tab needs a herdr pane: HERDR_PANE_ID/HERDR_TAB_ID are unset." >&2
@@ -319,10 +332,12 @@ pick_western_owner() {
 # Never fall back to the "focused" workspace — focus may point at another
 # controller's sheepfold, which would silently cross workspaces.
 EXTERNAL=0
+SELF_KIND=""
+if [[ "$BACKEND" == tui ]]; then
+  SELF_KIND="$(fangyang_tui_controller_kind)" || exit 2
+fi
 if [[ -z "$WORKSPACE" ]]; then
-  if [[ -n "${HERDR_WORKSPACE_ID:-}" ]]; then
-    WORKSPACE="$HERDR_WORKSPACE_ID"
-  elif (( BOOTSTRAP == 1 )); then
+  if [[ "$BACKEND" == external ]] && (( BOOTSTRAP == 1 )); then
     # External fanout: no herdr pane, no workspace. Bootstrap the environment
     # (install CLI + start headless server), pick the owner early, and create
     # a dedicated ranch workspace — never the focused one, never a shared one.
@@ -341,14 +356,12 @@ if [[ -z "$WORKSPACE" ]]; then
         OWNER_SRC="western, external bootstrap"
       fi
     fi
-    RANCH_LABEL="${OWNER}的牧场 · ${WORK}"
-    if [[ "$DBZ_TIER" == "manager" ]]; then
-      RANCH_LABEL="${OWNER}的界王拳 · ${WORK}"
+    if [[ -z "$NEW_WORKSPACE_LABEL" ]]; then
+      NEW_WORKSPACE_LABEL="${OWNER}的牧场 · ${WORK}"
+      if [[ "$DBZ_TIER" == "manager" ]]; then
+        NEW_WORKSPACE_LABEL="${OWNER}的界王拳 · ${WORK}"
+      fi
     fi
-    RANCH_JSON="$(herdr workspace create --cwd "$CWD" --label "$RANCH_LABEL" --no-focus)"
-    WORKSPACE="$(printf '%s' "$RANCH_JSON" | json_get result workspace workspace_id)"
-    echo "external:  no herdr pane detected — bootstrapped herdr, created ranch workspace $WORKSPACE (${RANCH_LABEL})"
-    echo "external:  attach any time in a terminal with: herdr"
   else
     echo "Not running inside a herdr pane (HERDR_WORKSPACE_ID is unset) and --no-bootstrap was given." >&2
     echo "Run fanout.sh from the controller's pane, or drop --no-bootstrap to let it install herdr," >&2
@@ -366,15 +379,7 @@ fi
 KIND_AUTO=0
 if [[ -z "$KIND" || "$KIND" == "auto" ]]; then
   KIND_AUTO=1
-  SELF_KIND=""
-  if [[ -n "${HERDR_PANE_ID:-}" ]]; then
-    SELF_KIND="$(herdr agent get "$HERDR_PANE_ID" 2>/dev/null | python3 -c 'import json,sys
-try:
-    a = json.load(sys.stdin)["result"]["agent"]
-    print(a.get("agent") or a.get("agent_kind") or "")
-except Exception:
-    print("")' || true)"
-  elif (( EXTERNAL == 1 )); then
+  if (( EXTERNAL == 1 )); then
     # Outside herdr there is no controller agent to copy. Sniff common agent
     # environment markers, then default to claude (the skill's primary target).
     if [[ -n "${CLAUDECODE:-}${CLAUDE_CODE_ENTRYPOINT:-}" ]]; then SELF_KIND="claude"
@@ -480,6 +485,15 @@ if (( IN_TAB == 1 )); then
   # worker panes, never the manager's tab.
   TAB_ID="$HERDR_TAB_ID"
   ANCHOR_PANE="$HERDR_PANE_ID"
+elif [[ -n "$NEW_WORKSPACE_LABEL" ]]; then
+  TAB_JSON="$(herdr workspace create --cwd "$CWD" --label "$NEW_WORKSPACE_LABEL" "$FOCUS_FLAG")"
+  WORKSPACE="$(json_get result workspace workspace_id <<< "$TAB_JSON")"
+  TAB_ID="$(json_get result tab tab_id <<< "$TAB_JSON")"
+  ANCHOR_PANE="$(json_get result root_pane pane_id <<< "$TAB_JSON")"
+  herdr tab rename "$TAB_ID" "$LABEL" >/dev/null
+  if (( EXTERNAL == 1 )); then
+    echo "external:  created ranch workspace $WORKSPACE ($NEW_WORKSPACE_LABEL); attach with: herdr"
+  fi
 else
   TAB_JSON="$(herdr tab create --workspace "$WORKSPACE" --cwd "$CWD" --label "$LABEL" "$FOCUS_FLAG")"
   ROOT_PANE="$(printf '%s' "$TAB_JSON" | json_get result root_pane pane_id)"

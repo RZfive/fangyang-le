@@ -74,6 +74,8 @@ git push -u origin main
 
 同一个 `fanout.sh` 会自动分路。App 分路需要 `jq`，会在主控自己的本机 space 开新 tab，不按窗口焦点猜归属，也不 bootstrap TUI。使用 `.fangyang/app.*/agents.tsv` 中最后一列的终端 ID 执行 `hc send`、`hc wait`、`hc read`；用 `harvest.sh --manifest <文件>` 收割，默认不关 pane。App 支持普通放羊和手动分层，不支持 TUI 的 `--workspace`、原 tab 改名、`--in-tab` 或界王拳自动编排。完整步骤见 `SKILL.md`。
 
+从现有主控 Agent 的 pane 直接执行 `fanout.sh`。App 和 TUI 都会验证该 pane 中确实有 Agent，`--kind` 只选择 Worker 类型。需要专属 TUI workspace 时，`--new-workspace LABEL` 会把首个 tab 直接用作羊圈，外部 TUI 启动也复用首个 tab。
+
 ### 普通放羊（单层）
 
 适合 2-6 个独立任务的并行执行：

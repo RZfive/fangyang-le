@@ -291,6 +291,9 @@ if [[ "$BACKEND" == app ]]; then
   echo '界王拳自动编排仅支持 TUI；在 Herdr App 内请用 fanout.sh 手动分层、用 hc 派发。' >&2
   exit 2
 fi
+if [[ "$BACKEND" == tui ]]; then
+  fangyang_tui_controller_kind >/dev/null || exit 2
+fi
 
 echo "=== 界王拳模式启动 ==="
 MAIN_AGENT_NAME="$(get_main_agent_name)"
@@ -390,30 +393,11 @@ fi
 echo ""
 
 # ============================================================================
-# 阶段 3：创建专属 workspace
+# 阶段 3：确定专属 workspace 标签
 # ============================================================================
-echo "【阶段 3/7】创建界王拳专属 workspace..."
-
+echo "【阶段 3/7】确定界王拳专属 workspace..."
 WORKSPACE_LABEL="${MAIN_AGENT_NAME}的界王拳 · ${WORK_NAME}"
-
-
-# 创建 workspace。herdr 把 workspace 作为对象返回在 .result.workspace，
-# ID 在 .result.workspace.workspace_id；兼容个别版本直接返回字符串的形式。
-# 读错字段会拿到 null，后续 --workspace null 会让所有 agent 启动失败。
-WORKSPACE_CREATE_OUTPUT="$(herdr workspace create --label "$WORKSPACE_LABEL" --cwd "$CWD" --no-focus 2>&1)"
-WORKSPACE_ID="$(printf '%s' "$WORKSPACE_CREATE_OUTPUT" | jq -r '
-  ( .result.workspace.workspace_id
-    // (if (.result.workspace | type) == "string" then .result.workspace else null end)
-    // .result.workspace_id
-    // empty )' 2>/dev/null || true)"
-
-if [[ -z "$WORKSPACE_ID" || "$WORKSPACE_ID" == "null" ]]; then
-  echo "Error: Failed to create workspace" >&2
-  echo "$WORKSPACE_CREATE_OUTPUT" >&2
-  exit 1
-fi
-
-echo "✓ Workspace 已创建: $WORKSPACE_ID ($WORKSPACE_LABEL)"
+echo "Workspace: $WORKSPACE_LABEL"
 echo ""
 
 # ============================================================================
@@ -510,9 +494,8 @@ ACTUAL_MANAGER_COUNT="${#MANAGER_SLUGS[@]}"
 # 第二个关键决策点：这里是真正开始烧 token / 起进程的边界。
 if ! confirm_decision "启动 $ACTUAL_MANAGER_COUNT 个 Manager（每人不超 $MAX_WORKERS_PER_MANAGER 个 Worker）" \
   "$(printf 'Workspace: %s\n任务目录: %s\n角色: %s\n\n启动后 Manager 会自行 fanout Worker 并写报告，中途只监控不代劳。' \
-    "$WORKSPACE_ID" "$TASK_DIR" "${MANAGER_NAMES[*]:-无}")"; then
-  echo "已按用户选择中止：workspace $WORKSPACE_ID 已创建但未启动任何 agent。" >&2
-  echo "如需清理：herdr workspace delete $WORKSPACE_ID" >&2
+    "$WORKSPACE_LABEL" "$TASK_DIR" "${MANAGER_NAMES[*]:-无}")"; then
+  echo "已按用户选择中止：未创建 workspace，未启动任何 agent。" >&2
   # 主角 workspace 原标签由 EXIT trap 统一恢复，这里不用手工调。
   exit 3
 fi
@@ -520,7 +503,7 @@ fi
 
 # 所有 Manager 并列在同一个「指挥部」Tab 里网格布局：workspace 结构变成
 # 指挥部 Tab（全部 Manager 并列）→ 每 Manager 一个独立 Worker 圈 Tab，
-# 领导和 Worker 在 tab 列表里一眼可分。一次 fanout 在新 Tab 里铺 N 格网格
+# 领导和 Worker 在 tab 列表里一眼可分。一次 fanout 在首个 Tab 里铺 N 格网格
 # 并逐格启动 Manager；manifest 记录同一 Tab 下的全部 Manager（tier=manager，
 # 不带 -workers 后缀，与 Worker 圈清单天然分流），后续派发/监控按真实
 # agent 名逐个进行。
@@ -536,7 +519,7 @@ MANAGER_FANOUT_OUTPUT="$(bash "$SKILL_DIR/scripts/fanout.sh" \
   --dbz-parent "$MAIN_AGENT_SLUG" \
   --dbz-root "$MAIN_AGENT_SLUG" \
   --tasks "$MANAGER_CSV" \
-  --workspace "$WORKSPACE_ID" \
+  --new-workspace "$WORKSPACE_LABEL" \
   --cwd "$CWD" \
   --tasks-dir "$TASK_DIR" \
   --no-controller-rename 2>&1)" || {
@@ -552,9 +535,11 @@ if [[ -z "$manager_manifest" || ! -f "$manager_manifest" ]]; then
   exit 1
 fi
 MANAGER_ACTUAL_NAMES=()
-while IFS=$'\t' read -r m_name _m_rest; do
+WORKSPACE_ID=""
+while IFS=$'\t' read -r m_name manager_pane manager_tab manager_workspace; do
   [[ -z "$m_name" || "$m_name" == "name" ]] && continue
   [[ "$m_name" == \#* ]] && continue
+  WORKSPACE_ID="$manager_workspace"
   MANAGER_ACTUAL_NAMES+=("$m_name")
 done < "$manager_manifest"
 if (( ${#MANAGER_ACTUAL_NAMES[@]} == 0 )); then

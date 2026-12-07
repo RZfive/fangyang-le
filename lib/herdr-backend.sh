@@ -18,6 +18,20 @@ herdr() {
   command "${FANGYANG_HERDR_BIN:-${HERDR_BIN_PATH:-herdr}}" "$@"
 }
 
+fangyang_tui_controller_kind() {
+  local kind=""
+  if [[ -n "${HERDR_PANE_ID:-}" ]]; then
+    kind="$(herdr agent get "$HERDR_PANE_ID" 2>/dev/null | python3 -c 'import json, sys
+agent = json.load(sys.stdin)["result"]["agent"]
+print(agent.get("agent") or agent.get("agent_kind") or "")' 2>/dev/null)" || kind=""
+  fi
+  if [[ -z "$kind" ]]; then
+    printf 'Herdr TUI: no agent in the caller pane; run from the existing controller agent.\n' >&2
+    return 2
+  fi
+  printf '%s\n' "$kind"
+}
+
 fangyang_desktop_command() {
   local executable="$1"
   shift
