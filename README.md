@@ -89,6 +89,21 @@ SKILL_DIR="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}/fangyang-le"
   --tasks lsp,ui,bench,docs
 ```
 
+### JOJO 模式（App 和 TUI）
+
+> 开 JOJO 模式，用 Claude Haiku 当替身。白金之星修分页，回音补回归测试。本体只核对和验收，不合格就打回原替身。
+
+本体保留当前模型。替身并行调查、实现、补测试、自查和返工，本体检查实际改动、独立复测并记录结论。可以只开一个替身，也可以按文件范围分给多个替身。
+
+```bash
+"$SKILL_DIR/scripts/fanout.sh" --jojo haiku --kind claude \
+  --count 2 --work "分页修复"
+```
+
+默认按 `star-platinum`、`echoes` 等替身名分配，也可以传 `--tasks api,tests` 自定义。`--kind` 选择替身用的 CLI，`--jojo` 指定该 CLI 可用的模型 ID。支持 `claude`、`codex`、`opencode` 和 `gemini`。模型可用性和费用取决于你的账号和服务商，脚本不会自动挑选或升级模型。
+
+启动后先填好每份 `*-task.md`，再用 `jojo.sh dispatch` 派发。替身提交报告后，本体核对证据，用 `retry` 单独打回或 `accept` 记录验收。每个替身最多返工两轮。详见 [派发和验收步骤](SKILL.md#jojo-模式)。
+
 ### 🥋 界王拳自动编排（旧 TUI）
 
 适合超大型任务（10+ 个工作单元）的分层并行编排，采用七龙珠主题的角色命名：

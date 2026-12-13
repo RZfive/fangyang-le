@@ -21,29 +21,33 @@ fangyang_app_fanout() {
   local count=4 kind=auto label="" owner=主控 work=并行任务 cwd="$PWD" tasks="" tasks_dir=".fangyang"
   local option caller location space tab controller controller_kind worker_bin argv name used=" " index cols
   local reply terminal pane anchor direction manifest first_terminal
+  local jojo_model=""
   local -a names=() top_panes=() launch=()
 
   while (( $# )); do
     option="$1"
     case "$option" in
-      --count|--kind|--label|--owner|--work|--cwd|--tasks|--tasks-dir)
+      --count|--kind|--label|--owner|--work|--cwd|--tasks|--tasks-dir|--jojo)
         [[ $# -ge 2 && -n "$2" ]] || { fangyang_app_error "$option needs a value"; return 2; }
         case "$option" in
           --count) count="$2" ;; --kind) kind="$2" ;; --label) label="$2" ;;
           --owner) owner="$2" ;; --work) work="$2" ;; --cwd) cwd="$2" ;;
           --tasks) tasks="$2" ;; --tasks-dir) tasks_dir="$2" ;;
+          --jojo) jojo_model="$2" ;;
         esac
         shift 2 ;;
       --no-bootstrap|--no-controller-rename) shift ;;
       -h|--help)
         printf 'Usage (Herdr App): fanout.sh [--count N] [--kind KIND] [--label LABEL]\n'
         printf '  [--owner NAME] [--work TEXT] [--cwd PATH] [--tasks LIST] [--tasks-dir PATH]\n'
+        printf '  [--jojo MODEL]  Run stands with this model (codex/claude/opencode/gemini).\n'
         return 0 ;;
       *) fangyang_app_error "unsupported fanout option $option; see fanout.sh --help"; return 2 ;;
     esac
   done
 
   [[ "$count" =~ ^[1-8]$ ]] || { fangyang_app_error '--count must be 1–8'; return 2; }
+  if [[ -n "$jojo_model" && -z "$tasks" ]]; then tasks="$(jojo_names "$count")"; fi
   if [[ -n "$tasks" ]]; then
     [[ "$tasks" =~ ^[a-z][a-z0-9_-]*(,[a-z][a-z0-9_-]*)*$ ]] || {
       fangyang_app_error '--tasks must be a comma-separated list of ASCII slugs'; return 2;
@@ -61,6 +65,7 @@ fangyang_app_fanout() {
   fi
   cwd="$(cd "$cwd" && pwd -P)" || return 2
   case "$tasks_dir" in /*) ;; *) tasks_dir="$cwd/$tasks_dir" ;; esac
+  if [[ -n "$jojo_model" ]]; then label="${label:-JOJO 替身 · $work}"; fi
   label="${label:-${owner}的羊圈 · ${work}}"
 
   caller="${HC_TERMINAL_ID:-}"
@@ -88,9 +93,11 @@ fangyang_app_fanout() {
     claude-code) kind=claude ;;
     cursor) kind=agent ;;
   esac
+  if [[ -n "$jojo_model" ]]; then jojo_validate "$kind" "$jojo_model"; fi
   worker_bin="$(type -P "$kind")" || { fangyang_app_error "agent executable not on PATH: $kind"; return 2; }
   launch=("$worker_bin")
   if [[ "$kind" == codex ]]; then launch+=(--no-daemon); fi
+  if [[ -n "$jojo_model" ]]; then launch+=(--model "$jojo_model"); fi
   argv="$(jq -cn --args '$ARGS.positional' -- /bin/bash -c 'cd -- "$1" && shift && exec "$@"' fangyang "$cwd" "${launch[@]}")"
 
   mkdir -p "$tasks_dir"
@@ -100,6 +107,7 @@ fangyang_app_fanout() {
   fi
   manifest="$tasks_dir/agents.tsv"
   printf 'name\tpane\ttab\tworkspace\tterminal\n#backend=app\n' > "$manifest"
+  if [[ -n "$jojo_model" ]]; then jojo_manifest "$manifest" "$jojo_model" "$count" "$caller"; fi
   printf 'backend:   app\nworkspace: %s\nkind:      %s\nmanifest:  %s\n' "$space" "$kind" "$manifest"
 
   cols=$(( (count + 1) / 2 ))
@@ -131,6 +139,10 @@ fangyang_app_fanout() {
     printf '  %-16s %s  %s\n' "$name" "$terminal" "$tasks_dir/$name-task.md"
   done
 
+  if [[ -n "$jojo_model" ]]; then
+    jojo_tasks "$manifest"
+    return
+  fi
   printf '\nWrite each task file before sending it. Inspect startup/trust dialogs with hc read.\n'
   LC_ALL=C printf '  hc send %q %q\n' "$first_terminal" "Read ${tasks_dir#"$cwd"/}/${names[0]}-task.md. Stay in scope. Do not commit."
   printf '  hc wait %s\n  hc read --lines 160 %s\n' "$first_terminal" "$first_terminal"

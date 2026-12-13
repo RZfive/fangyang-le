@@ -3,6 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lib/herdr-backend.sh"
+source "$SCRIPT_DIR/../lib/jojo.sh"
 
 BACKEND="$(fangyang_backend)"
 if [[ "$BACKEND" == app ]]; then
@@ -13,6 +14,7 @@ fi
 
 COUNT=4
 KIND=auto
+JOJO_MODEL=""
 LABEL=""
 LABEL_EXPLICIT=0
 CWD="$PWD"
@@ -41,9 +43,11 @@ Usage: fanout.sh [options]
 Create a herdr tab with a 2-row agent grid and start agents in every pane.
 
 Options:
-  --count N        Number of agents, 2-8 (default: 4)
+  --count N        Number of agents, 2-8 (1-8 for JOJO, default: 4)
   --kind KIND      Agent kind; "auto" = same kind as this pane's agent,
                    e.g. claude spawns claude, opencode spawns opencode (default: auto)
+  --jojo MODEL     Run 1–8 stands with this model, leaving review to the
+                   current controller (codex/claude/opencode/gemini)
   --label LABEL    Tab label (default: "<owner>的羊圈 · <work>"); the controller's
                    own tab is renamed to "<owner> · <work>" to pair with it
                    (the original label is recorded in the manifest and restored
@@ -98,8 +102,12 @@ EOF
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    -h|--help) usage; exit 0 ;;
     --count) COUNT="$2"; shift 2 ;;
     --kind) KIND="$2"; shift 2 ;;
+    --jojo)
+      [[ -n "${2:-}" ]] || { echo '--jojo needs a model ID.' >&2; exit 2; }
+      JOJO_MODEL="$2"; shift 2 ;;
     --label) LABEL="$2"; LABEL_EXPLICIT=1; shift 2 ;;
     --owner) OWNER="$2"; shift 2 ;;
     --work) WORK="$2"; shift 2 ;;
@@ -195,6 +203,16 @@ fi
 # independent of the caller's PWD, which is what a sub-level manager needs.
 CWD="$(cd "$CWD" && pwd)"
 WORK="${WORK:-并行任务}"
+if [[ -n "$JOJO_MODEL" ]]; then
+  if [[ "$BACKEND" != tui || -z "${HERDR_WORKSPACE_ID:-}" || -n "$DBZ_TIER" ]]; then
+    echo 'JOJO needs an existing controller. Run inside its pane without --dbz-tier.' >&2
+    exit 2
+  fi
+  [[ "$COUNT" =~ ^[1-8]$ ]] || { echo 'JOJO: --count must be 1–8.' >&2; exit 2; }
+  LABEL="${LABEL:-JOJO 替身 · $WORK}"
+  if [[ -z "$TASKS" ]]; then TASKS="$(jojo_names "$COUNT")"; fi
+  NO_CONTROLLER_RENAME=1
+fi
 
 if [[ -n "$NEW_WORKSPACE_LABEL" ]] && (( WORKSPACE_EXPLICIT || IN_TAB )); then
   echo '--new-workspace cannot be combined with --workspace or --in-tab.' >&2
@@ -394,16 +412,24 @@ if [[ -z "$KIND" || "$KIND" == "auto" ]]; then
   fi
   KIND="$SELF_KIND"
 fi
+if [[ -n "$JOJO_MODEL" ]]; then
+  jojo_validate "$KIND" "$JOJO_MODEL"
+fi
 
 # Rule 3: task files live INSIDE the repo (cwd), not /tmp.
 # Agents prompt for permission on paths outside their cwd; keeping task files
 # under <cwd>/.fangyang makes fanout painless to start — zero permission dialogs.
 if [[ -z "$TASKS_DIR" ]]; then
   TASKS_DIR="$CWD/.fangyang"
+elif [[ -n "$JOJO_MODEL" && "$TASKS_DIR" != /* ]]; then
+  TASKS_DIR="$CWD/$TASKS_DIR"
 fi
 mkdir -p "$TASKS_DIR"
 # Resolve a relative --tasks-dir against --cwd (never the caller's PWD).
 TASKS_DIR="$(cd "$TASKS_DIR" && pwd)"
+if [[ -n "$JOJO_MODEL" ]]; then
+  TASKS_DIR="$(mktemp -d "$TASKS_DIR/jojo.XXXXXX")"
+fi
 
 if [[ -d "$CWD/.git" ]] && ! grep -qs '^\.fangyang/$' "$CWD/.gitignore" 2>/dev/null; then
   printf '\n# fangyang (放羊) task files and manifests\n.fangyang/\n' >> "$CWD/.gitignore"
@@ -577,6 +603,9 @@ fi
 printf 'name\tpane\ttab\tworkspace\n' > "$MANIFEST"
 # "#"-prefixed metadata lines are ignored by harvest's TSV parser.
 printf '%s\n' "$MODE_META" >> "$MANIFEST"
+if [[ -n "$JOJO_MODEL" ]]; then
+  jojo_manifest "$MANIFEST" "$JOJO_MODEL" "$COUNT" "$HERDR_PANE_ID"
+fi
 if [[ -n "$DBZ_TIER" ]]; then
   printf '#dbz_tier=%s\n#dbz_owner=%s\n' "$DBZ_TIER" "$DBZ_OWNER" >> "$MANIFEST"
   printf '#dbz_root=%s\n#dbz_root_display=%s\n' "$DBZ_ROOT_SLUG" "$DBZ_ROOT_DISPLAY" >> "$MANIFEST"
@@ -661,7 +690,9 @@ for ((i = 0; i < COUNT; i++)); do
 ${NAME}"
   if (( i == 0 )); then FIRST_NAME="$NAME"; fi
   PANE="${PANES[$i]}"
-  if herdr agent start "$NAME" --kind "$KIND" --pane "$PANE" --timeout 120000 >/dev/null; then
+  START_ARGS=(agent start "$NAME" --kind "$KIND" --pane "$PANE" --timeout 120000)
+  if [[ -n "$JOJO_MODEL" ]]; then START_ARGS+=(-- --model "$JOJO_MODEL"); fi
+  if herdr "${START_ARGS[@]}" >/dev/null; then
     printf '  %-20s %s\n' "$NAME" "$PANE"
     printf '%s\t%s\t%s\t%s\n' "$NAME" "$PANE" "$TAB_ID" "$WORKSPACE" >> "$MANIFEST"
     # 名字映射只在 agent 真正启动成功后写入：否则启动失败的记录会让
@@ -671,8 +702,14 @@ ${NAME}"
     fi
   else
     printf '  %-20s %s  (start failed)\n' "$NAME" "$PANE" >&2
+    if [[ -n "$JOJO_MODEL" ]]; then exit 1; fi
   fi
 done
+
+if [[ -n "$JOJO_MODEL" ]]; then
+  jojo_tasks "$MANIFEST"
+  exit
+fi
 
 # FIRST_NAME was captured from the first sheep above (owner-prefixed,
 # collision-suffixed) so the printed commands point at THIS fold's agents.

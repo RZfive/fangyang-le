@@ -14,9 +14,11 @@ fangyang_backend() {
   esac
 }
 
-herdr() {
+# In Bash 3.2 with errexit, a failing `command` inside a function can exit
+# the caller even in an if/|| guard. Keep that exit in the subshell.
+herdr() (
   command "${FANGYANG_HERDR_BIN:-${HERDR_BIN_PATH:-herdr}}" "$@"
-}
+)
 
 fangyang_tui_controller_kind() {
   local kind=""
@@ -36,7 +38,7 @@ fangyang_desktop_command() {
   local executable="$1"
   shift
   if command -v "$executable" >/dev/null 2>&1; then
-    command "$executable" "$@"
+    (command "$executable" "$@")
   elif [[ -x "$HOME/.local/bin/$executable" ]]; then
     "$HOME/.local/bin/$executable" "$@"
   else
