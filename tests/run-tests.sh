@@ -615,7 +615,7 @@ fi
 
 ROSTER_EXPLAIN="$(bash "$REPO_DIR/scripts/dbz-roster.sh" --count 2 --tier manager \
   --seed 3 --explain)"
-if printf '%s\n' "$ROSTER_EXPLAIN" | grep -qE '^[a-z][a-z0-9_-]*\t[^[:space:]]+$'; then
+if printf '%s\n' "$ROSTER_EXPLAIN" | grep -qE $'^[a-z][a-z0-9_-]*\t[^[:space:]]+$'; then
   pass "--explain prints slug<TAB>display name"
 else
   fail "--explain output missing display names: $ROSTER_EXPLAIN"
