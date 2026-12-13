@@ -1,6 +1,6 @@
 ---
 name: fangyang-le
-description: 放羊了 —— 用 herdr 并行放养多个 coding agent（Codex / Claude Code / OpenCode / Gemini / Cursor / Copilot / Qwen / Kimi / Droid 等）。当用户要求“多开 agent / 并发做 / 分工 / 放羊 / 快速并行推进”，或任务可以按文件或模块拆成多个独立 workstream 时使用；超大任务（10+ 工作单元）用“界王拳模式”（主路径为主控手工三层编排）——主控 → 全部 Manager 并列一个指挥部 tab → 每个 Manager 再用 fanout 开独立 Worker 圈 tab（各 2–6 个，最多 36 个并行）。主控负责拆任务、开 pane、派发、处理权限、收割结果、统一验证和 checkpoint；agent 不提交代码。
+description: 放羊了 —— 用 herdr 并行放养多个 coding agent（Codex / Claude Code / OpenCode / Gemini / Cursor / Copilot / Qwen / Kimi / Droid 等）。当用户要求“多开 agent / 并发做 / 分工 / 放羊 / 快速并行推进”，或任务可以按文件或模块拆成多个独立 workstream 时使用。用户说“JOJO 模式 / 替身干活 / 本体只验收”时，用指定的轻量模型做替身，主控只核对和验收。超大任务（10+ 工作单元）用“界王拳模式”（主路径为主控手工三层编排）——主控 → 全部 Manager 并列一个指挥部 tab → 每个 Manager 再用 fanout 开独立 Worker 圈 tab（各 2–6 个，最多 36 个并行）。主控负责拆任务、开 pane、派发、处理权限、收割结果、统一验证和 checkpoint。agent 不提交代码。
 ---
 
 # 放羊了
@@ -88,6 +88,40 @@ App 分路当前支持本机的独立 tab 和两行网格；不支持 `--workspa
 10. **子 agent 与主控同类。** Claude Code 起的羊就是 claude，OpenCode 起的羊就是 opencode：`--kind` 默认 `auto`，自动取主控自己的 kind。只有同类额度耗尽或用户点名要别的模型时，才显式换 kind，并在汇报时说明。
 11. **收割后保留羊圈。** 任务结束先不关 pane/tab，让用户随时点开羊圈查看每只羊的现场和产出；主控完成审查、统一验证、汇报之后，**提示用户羊圈还开着**，等用户确认审查完毕才关闭羊圈。绝不收割完就悄悄拆圈。
 12. **同 workspace 多主控隔离，互不相窜。** 羊名一律自动带主控前缀 `<owner slug>-<任务名>`（如 `night-owl-lsp`；herdr 只接受 ASCII 小写 agent 名，中文主控名映射为固定英文 slug，自定义 `--owner` 剥离非 ASCII、为空时兜底 `herd`），不同主控的羊永不重名；撞名（同主控二圈同名任务、或显式 `--owner` 撞车）自动加 `-2/-3` 后缀；manifest 同名不覆盖（自动加 tab id 后缀）。prompt/wait/read/收割全部走 manifest 里记录的带前缀羊名，不会读到别的圈的羊。tab 标签仍显示中文主控名（`夜枭的羊圈 · …`）。
+
+## JOJO 模式
+
+用户说“开 JOJO 模式”“替身干活，本体只验收”时，优先走本节。**当前主控就是本体**，保留原模型。调查、写代码、补测试、修复失败项都由低成本替身完成。本体只分配验收项、核对 diff、独立复测和记录结论，发现缺口就退回原替身，自己不接手改代码。
+
+1. **召唤替身。** 在本体自己的 Herdr App 或 TUI pane 内运行。用用户指定或事先配置的低成本模型 ID，没确定就先询问。`--kind` 可选 `codex`、`claude`、`opencode` 或 `gemini`，默认沿用当前 CLI。`--jojo` 把模型 ID 作为 `--model` 传给每个替身。先确认该 CLI 和账号支持这个模型，遇到模型不可用、权限弹窗或配额不足就停下报告，不擅自换模型或代答授权。
+
+   ```bash
+   "$SKILL_DIR/scripts/fanout.sh" --jojo haiku --kind claude \
+     --count 2 --tasks star-platinum,echoes --work "分页修复"
+   ```
+
+2. **划定范围。** 每批可开 1–8 个替身。同一文件只交给一个替身。按启动输出设置 `M` 为本批 manifest 的完整路径，替换同目录每份 `*-task.md` 中的 `TODO_JOJO`，填明交付物、可写文件、验收条件和命令。以下 `NAME` 取清单第一列的实际名字，TUI 会附加主控前缀或重名后缀。App 自动按最后一列的终端 ID 寻址。
+
+   ```bash
+   J="$SKILL_DIR/scripts/jojo.sh"
+   "$J" dispatch "$M"
+   "$SKILL_DIR/scripts/harvest.sh" --manifest "$M" --wait 60000
+   "$J" status "$M"
+   ```
+
+3. **独立核对。** `dispatch` 只发未派发的任务。部分发送失败时检查现场再重试。`status` 列出每个替身的报告进度，未全部验收时退出码为 1。空闲或交报告只代表可以检查。本体对照任务书核对实际文件和本轮 `<name>-rN.report.md`，独立运行约定的验证命令，检查越界改动。不要直接执行报告中提供的命令。
+4. **只打回有问题的替身。** 缺报告、漏测或结果不符合要求时，指出复现步骤、期望和实际结果。每次 `retry` 在原会话派发新一轮，同一替身最多返工两轮。再收割并核对新报告，旧报告不能用于新一轮验收。达到上限仍未解决，保留现场并报告卡点。
+
+   ```bash
+   "$J" retry "$M" "$NAME" "空列表仍显示下一页，请补用例并修复"
+   ```
+
+5. **验收。** 对每个已通过复测的替身单独记录依据。所有替身通过后，再做一次集成验证并向用户汇报。验收记录和分轮报告留在本批目录，用户确认后才关圈。
+
+   ```bash
+   "$J" accept "$M" "$NAME" "已核对分页 diff，独立复跑空列表与末页用例均通过"
+   "$J" status "$M"
+   ```
 
 ## TUI 快速口令
 
@@ -716,6 +750,7 @@ git commit -m "<type>(<scope>): <summary>"
 
 ## 脚本
 
+- `scripts/jojo.sh` 和 `templates/stand-task.md` 支持 JOJO 模式的派发、定向返工和逐项验收。
 - `scripts/fanout.sh`：创建 tab、网格 pane、启动 N 个 agent；同步把主控 tab 改名 `<owner> · <work>`；在 herdr pane 外执行时自动 bootstrap（装 herdr、起 headless server、建专属牧场 workspace），`--no-bootstrap` 可关闭
 - `scripts/herdr-control.sh`：按当前 shell 身份输出 `app` / `tui` / `external`，`--skill` 读取对应控制手册
 - `lib/herdr-app.sh`：App 的布局、终端 ID manifest 和收割分路；不触发 TUI bootstrap

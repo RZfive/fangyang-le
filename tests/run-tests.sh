@@ -77,6 +77,8 @@
 #       settle on `idle` after finishing (verified live on w1C), so a done-only
 #       wait stalls until timeout — the root cause of “监控不及时唤起”;
 #       the manager sheet must teach idle+done+blocked multi-state waits
+#   T44 JOJO launches model-pinned stands, dispatches once and requires
+#       fresh reports plus explicit controller review after each retry
 set -u
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -132,6 +134,9 @@ PY
     if [ -n "${HERDR_PANE_ID:-}" ] && [ "$3" = "$HERDR_PANE_ID" ]; then
       [ ! -f "$TEST_DIR/caller_shell" ] || exit 1
       echo '{"result":{"agent":{"agent":"claude"}}}'
+    elif [ -f "$TEST_DIR/stand-$3" ]; then
+      printf '{"result":{"agent":{"name":"%s","agent_status":"idle","pane_id":"%s","tab_id":"wT:tPEN","workspace_id":"wT"}}}\n' \
+        "$3" "$(cat "$TEST_DIR/stand-$3")"
     else
       echo "{\"result\":{\"agent\":{\"agent\":\"$3\",\"agent_status\":\"idle\",\"pane_id\":\"wT:pA1\"}}}"
     fi
@@ -170,6 +175,10 @@ PY
     fi
     ;;
   "agent start")
+    if [ -f "$TEST_DIR/jojo" ]; then
+      [ ! -f "$TEST_DIR/reject-$3" ] || exit 1
+      printf '%s\n' "$7" > "$TEST_DIR/stand-$3"
+    fi
     if [ -f "$TEST_DIR/track_agents" ]; then
       printf '%s\n' "$3" >> "$TEST_DIR/started_agents"
     fi
@@ -284,6 +293,7 @@ assert_contains "records original label"           "$T1_MANIFEST" "#controller_t
 assert_contains "prints ctrl tab note"             "$TEST_DIR/t1-out.txt" "ctrl tab:"
 assert_contains "manifest still lists agents"      "$T1_MANIFEST" "herd-a1	wT:pROOT	wT:tPEN	wT"
 assert_contains "starts prefixed agent names"       "$LOG" "agent start herd-a1"
+assert_not_contains "ordinary workers keep their model defaults" "$LOG" "--model"
 
 echo "== T2: harvest skips # metadata lines when parsing the manifest =="
 : > "$LOG"
@@ -1195,8 +1205,79 @@ fi
 assert_contains "reports missing controller agent" "$TEST_DIR/t43-out.txt" "no agent in the caller pane"
 assert_not_contains "no tab created from the shell" "$LOG" "tab create"
 assert_not_contains "no agent started from the shell" "$LOG" "agent start"
-
+rm -f "$TEST_DIR/caller_shell"
 rm -f "$TEST_DIR/track_agents" "$TEST_DIR/write_reports"
+
+echo "== T44: JOJO stand model, controller review and bounded retries =="
+jojo_tui() (
+  set -e
+  local repo="$TEST_DIR/jojo repo" manifest dir
+  mkdir -p "$repo"
+  : > "$LOG"
+  touch "$TEST_DIR/jojo"
+  launch() { bash "$REPO_DIR/scripts/fanout.sh" --cwd "$repo" --owner jojo --count 2 --tasks api,ui "$@"; }
+  review() { bash "$REPO_DIR/scripts/jojo.sh" "$1" "$manifest" "${@:2}"; }
+  reject() { if "$@"; then echo "Unexpected success: $*" >&2; exit 1; fi; }
+  launch --help > "$TEST_DIR/jojo-help"
+  grep -q -- '--jojo MODEL' "$TEST_DIR/jojo-help"
+  reject launch --jojo
+  reject launch --jojo 'bad model'
+  reject launch --jojo mini --count 9
+  reject launch --jojo mini --kind unsupported
+  (unset HERDR_WORKSPACE_ID HERDR_TAB_ID HERDR_PANE_ID; reject launch --jojo mini)
+  [[ $(grep -c 'tab create' "$LOG") == 0 ]]
+  touch "$TEST_DIR/reject-jojo-ui"
+  reject launch --jojo haiku > "$TEST_DIR/partial"
+  manifest="$(sed -n 's/^manifest:  //p' "$TEST_DIR/partial")"
+  [[ -f "$manifest" ]]
+  reject review dispatch
+  rm "$TEST_DIR/reject-jojo-ui"
+  : > "$LOG"
+  launch --kind opencode --jojo provider/mini:free > "$TEST_DIR/stands"
+  manifest="$(sed -n 's/^manifest:  //p' "$TEST_DIR/stands")"
+  dir="${manifest%/*}"
+  [[ $(grep -c '^agent start .* --kind opencode .* -- --model provider/mini:free$' "$LOG") == 2 ]]
+  [[ $(grep -c 'tab rename' "$LOG") == 0 ]]
+  grep -q 'TODO_JOJO' "$dir/jojo-ui-task.md"
+  echo 'api + tests' > "$dir/jojo-api-task.md"
+  echo 'ui + tests' > "$dir/jojo-ui-task.md"
+  HERDR_PANE_ID=wT:pOTHER reject review dispatch
+  mv "$TEST_DIR/stand-jojo-ui" "$TEST_DIR/moved"
+  reject review dispatch
+  mv "$TEST_DIR/moved" "$TEST_DIR/stand-jojo-ui"
+  [[ $(grep -c '^agent prompt' "$LOG") == 0 ]]
+  review dispatch
+  review dispatch
+  [[ $(grep -c '^agent prompt' "$LOG") == 2 ]]
+  reject review accept jojo-ui 'no report'
+  reject review retry unknown 'unknown stand'
+  reject review retry '' 'missing target'
+  reject review retry jojo-ui '   '
+  echo 'API tests pass' > "$dir/jojo-api-r0.report.md"
+  review accept jojo-api 'checked API'
+  reject review status
+  review retry jojo-ui 'missing test results'
+  review retry jojo-ui 'fix the empty case'
+  reject review retry jojo-ui 'over budget'
+  [[ $(grep -c '^agent prompt jojo-ui ' "$LOG") == 3 ]]
+  [[ $(grep -c '^agent prompt jojo-api ' "$LOG") == 1 ]]
+  grep -qF 'jojo-ui-r2.report.md' "$LOG"
+  echo 'UI tests pass' > "$dir/jojo-ui-r2.report.md"
+  review accept jojo-ui 'checked empty case'
+  review status
+  grep -qx 'checked empty case' "$dir/jojo-ui.accepted.md"
+  bash "$REPO_DIR/scripts/harvest.sh" --manifest "$manifest"
+  [[ $(grep -c 'tab close' "$LOG") == 0 ]]
+  bash "$REPO_DIR/scripts/fanout.sh" --cwd "$repo" --count 1 --owner jojo --jojo haiku
+  grep -q '^agent start jojo-star-platinum --kind claude .* -- --model haiku$' "$LOG"
+)
+jojo_tui > "$TEST_DIR/t44-out.txt" 2>&1
+if [[ $? == 0 ]]; then
+  pass "JOJO dispatch and review"
+else
+  fail "JOJO dispatch and review"; cat "$TEST_DIR/t44-out.txt"
+fi
+
 echo
 if [ "$FAIL" -eq 0 ]; then
   echo "ALL TESTS PASSED"
