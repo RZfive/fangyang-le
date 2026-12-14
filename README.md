@@ -91,18 +91,24 @@ SKILL_DIR="${AGENTS_SKILLS_DIR:-$HOME/.agents/skills}/fangyang-le"
 
 ### JOJO 模式（App 和 TUI）
 
-> 开 JOJO 模式，用 Claude Haiku 当替身。白金之星修分页，回音补回归测试。本体只核对和验收，不合格就打回原替身。
+> 开 JOJO 模式。你负责定方案和验收，替身修分页、补回归测试。放替身前让我选模型。
 
-本体保留当前模型。替身并行调查、实现、补测试、自查和返工，本体检查实际改动、独立复测并记录结论。可以只开一个替身，也可以按文件范围分给多个替身。
+**先把当前会话切到你能用的最强模型，让它担任 JOJO。** 本体负责定方案、拆任务、处理关键取舍和独立验收。替身负责读代码、复现、实现、测试和返工，选能把任务做好的模型即可。节省的是本体的 token，替身可以充分调查和自测。
+
+**派出前选模型。** 直接在对话里指定本批替身的 CLI 和模型，或等 JOJO 说明分工后再选。每批 1–8 个替身共用所选模型。`--kind` 支持 `codex`、`claude`、`opencode` 和 `gemini`，省略时沿用当前 CLI。脚本不会切换本体，也不会根据价格或名称猜测模型能力。
 
 ```bash
-"$SKILL_DIR/scripts/fanout.sh" --jojo haiku --kind claude \
-  --count 2 --work "分页修复"
+# 在主控终端输入序号或模型 ID。候选列表可省略，回车取消
+FANGYANG_JOJO_MODELS=sonnet,haiku \
+  "$SKILL_DIR/scripts/fanout.sh" --jojo --kind claude --count 2 --work "分页修复"
+
+# 已在对话中选好时，直接传入该 CLI 支持的模型 ID
+"$SKILL_DIR/scripts/fanout.sh" --jojo sonnet --kind claude --count 2 --work "分页修复"
 ```
 
-默认按 `star-platinum`、`echoes` 等替身名分配，也可以传 `--tasks api,tests` 自定义。`--kind` 选择替身用的 CLI，`--jojo` 指定该 CLI 可用的模型 ID。支持 `claude`、`codex`、`opencode` 和 `gemini`。模型可用性和费用取决于你的账号和服务商，脚本不会自动挑选或升级模型。
+以上两种启动方式任选一种。示例候选以你的账号实际支持为准。`FANGYANG_JOJO_MODELS` 只提供候选，不会自动选中。非交互调用缺少模型时，脚本会在创建 tab 或 pane 前退出。默认使用 `star-platinum`、`echoes` 等替身名，也可传 `--tasks api,tests`。
 
-启动后先填好每份 `*-task.md`，再用 `jojo.sh dispatch` 派发。替身提交报告后，本体核对证据，用 `retry` 单独打回或 `accept` 记录验收。每个替身最多返工两轮。详见 [派发和验收步骤](SKILL.md#jojo-模式)。
+**按需看证据。** JOJO 填好任务书后用 `jojo.sh dispatch` 派发。`harvest.sh` 对 JOJO 清单默认只取状态，显式加 `--lines N` 才读终端。`jojo.sh status` 展示本轮待验收摘要，每个替身最多 4 行、768 字节。完整证据保存在同目录的 `<name>-rN.report.md`。JOJO 检查实际改动并独立复测，用 `retry` 定向返工或 `accept` 逐项验收。每个替身最多返工两轮。详见 [派发和验收步骤](SKILL.md#jojo-模式)。
 
 ### 🥋 界王拳自动编排（旧 TUI）
 

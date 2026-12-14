@@ -5,7 +5,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/../lib/herdr-backend.sh"
 
 WAIT_MS=0
-LINES=160
+READ_LINES=""
+STATUS_ONLY=0
 CLOSE=0
 CLOSE_TAB=0
 MANIFEST=""
@@ -19,7 +20,8 @@ Collect herdr agent output.
 
 Options:
   --wait MS      Wait up to MS for each agent to become idle/done/blocked (default: 0 = no wait)
-  --lines N      Read the last N lines (default: 160)
+  --lines N      Read the last N lines (default: 160, JOJO: status only).
+                 For JOJO evidence use jojo.sh status MANIFEST.
   --manifest P   Read agent names from a fanout manifest (tab-separated; column 4 = workspace)
   --close        Close each agent's pane after reading (use after review; panes stay open by default)
   --close-tab    Close the whole sheepfold after reading (use only after the user
@@ -34,7 +36,7 @@ EOF
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --wait) WAIT_MS="$2"; shift 2 ;;
-    --lines) LINES="$2"; shift 2 ;;
+    --lines) READ_LINES="$2"; shift 2 ;;
     --manifest) MANIFEST="$2"; shift 2 ;;
     --close) CLOSE=1; shift ;;
     --close-tab) CLOSE_TAB=1; shift ;;
@@ -49,6 +51,10 @@ if [[ -n "$MANIFEST" && ! -f "$MANIFEST" ]]; then
   echo "manifest not found: $MANIFEST" >&2
   exit 2
 fi
+if [[ -z "$READ_LINES" && -n "$MANIFEST" ]] && grep -q '^#jojo_controller=' "$MANIFEST"; then
+  STATUS_ONLY=1
+fi
+READ_LINES="${READ_LINES:-160}"
 if [[ -n "$MANIFEST" ]] && grep -qx '#backend=app' "$MANIFEST"; then
   if [[ "$BACKEND" == tui ]]; then
     echo 'This flock belongs to Herdr App. Harvest from its App session, not the TUI.' >&2
@@ -59,7 +65,7 @@ if [[ -n "$MANIFEST" ]] && grep -qx '#backend=app' "$MANIFEST"; then
     exit 2
   fi
   source "$SCRIPT_DIR/../lib/herdr-app.sh"
-  fangyang_app_harvest "$MANIFEST" "$WAIT_MS" "$LINES" "$CLOSE" "$CLOSE_TAB"
+  fangyang_app_harvest "$MANIFEST" "$WAIT_MS" "$READ_LINES" "$CLOSE" "$CLOSE_TAB" "$STATUS_ONLY"
   exit
 elif [[ "$BACKEND" == app ]]; then
   echo 'Herdr App needs an App manifest for harvest; use hc read <terminal> for an individual agent.' >&2
@@ -103,8 +109,10 @@ manifest_meta() {
 
 ANY_WORKING=0
 for name in "${AGENTS[@]}"; do
-  echo "======================================================================"
-  echo "agent: $name"
+  if (( ! STATUS_ONLY )); then
+    echo "======================================================================"
+    echo "agent: $name"
+  fi
 
   # Cross-workspace guard: the flock must be harvested from the workspace that started it.
   mws="$(manifest_ws "$name")"
@@ -117,29 +125,33 @@ for name in "${AGENTS[@]}"; do
   fi
 
   if (( WAIT_MS > 0 )); then
-    if herdr agent wait "$name" --until idle --timeout "$WAIT_MS"; then
-      :
-    else
+    if (( STATUS_ONLY )); then
+      herdr agent wait "$name" --until idle --until done --until blocked --timeout "$WAIT_MS" >/dev/null ||
+        echo "$name: wait failed or timed out after ${WAIT_MS}ms" >&2
+    elif ! herdr agent wait "$name" --until idle --timeout "$WAIT_MS"; then
       echo "wait timed out after ${WAIT_MS}ms, harvesting current output" >&2
     fi
   fi
 
   get_json="$(herdr agent get "$name" 2>/dev/null || true)"
   if [[ -z "$get_json" ]]; then
-    echo "status: not found"
+    if (( STATUS_ONLY )); then echo "$name: not found"; else echo "status: not found"; fi
     continue
   fi
   status="$(printf '%s' "$get_json" | json_get result agent agent_status)"
   pane="$(printf '%s' "$get_json" | json_get result agent pane_id)"
-  echo "status: $status"
-  echo "pane:   $pane"
-  echo "----------------------------------------------------------------------"
-
-  out="$(herdr agent read "$name" --lines "$LINES" 2>/dev/null || true)"
-  if [[ -z "$out" ]]; then
-    out="$(herdr agent read "$name" --lines "$LINES" --source visible 2>/dev/null || true)"
+  if (( STATUS_ONLY )); then
+    printf '%s: %s (%s)\n' "$name" "$status" "$pane"
+  else
+    echo "status: $status"
+    echo "pane:   $pane"
+    echo "----------------------------------------------------------------------"
+    out="$(herdr agent read "$name" --lines "$READ_LINES" 2>/dev/null || true)"
+    if [[ -z "$out" ]]; then
+      out="$(herdr agent read "$name" --lines "$READ_LINES" --source visible 2>/dev/null || true)"
+    fi
+    printf '%s\n' "$out"
   fi
-  printf '%s\n' "$out"
 
   if [[ "$status" == "working" ]]; then
     ANY_WORKING=1
@@ -156,7 +168,7 @@ for name in "${AGENTS[@]}"; do
 done
 
 # Default: keep the fold open for review (iron rule: harvest does not tear down the fold)
-if (( CLOSE == 0 && CLOSE_TAB == 0 )); then
+if (( CLOSE == 0 && CLOSE_TAB == 0 && ! STATUS_ONLY )); then
   echo "======================================================================"
   echo "flock kept open for review; close with:"
   if [[ -n "$MANIFEST" ]]; then

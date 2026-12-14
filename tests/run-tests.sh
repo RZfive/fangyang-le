@@ -79,6 +79,7 @@
 #       the manager sheet must teach idle+done+blocked multi-state waits
 #   T44 JOJO launches model-pinned stands, dispatches once and requires
 #       fresh reports plus explicit controller review after each retry
+#   T45 the installed skill contains the on-demand guide and JOJO workflow
 set -u
 
 TESTS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -1186,10 +1187,10 @@ echo "== T42: 监控等待必须多条件（claude 干完停在 idle，不是 do
 # （completion_seq 有值），只有少数停在 done。主控照「wait --until done」单条件
 # 挂监控会白等满超时——「监控总是不及时唤起」的根因。herdr wait 的重复
 # --until 是任一命中即返回，必须 idle+done+blocked 三条件。
-if grep -Eq 'wait [^ ]+ --until done --timeout' "$REPO_DIR/SKILL.md"; then
-  fail "SKILL.md still teaches single-condition --until done waits (monitor stalls until timeout)"
+if grep -Eq 'wait [^ ]+ --until done --timeout' "$REPO_DIR/SKILL.md" "$REPO_DIR/HERDR_TUI.md"; then
+  fail "skill still teaches single-condition --until done waits (monitor stalls until timeout)"
 else
-  pass "no single-condition done-only waits in SKILL.md"
+  pass "no single-condition done-only waits in skill or TUI guide"
 fi
 assert_contains "manager sheet teaches multi-state wait" \
   "$REPO_DIR/templates/manager-task.md" "--until idle --until done --until blocked"
@@ -1211,6 +1212,7 @@ rm -f "$TEST_DIR/track_agents" "$TEST_DIR/write_reports"
 echo "== T44: JOJO stand model, controller review and bounded retries =="
 jojo_tui() (
   set -e
+  unset FANGYANG_JOJO_MODELS
   local repo="$TEST_DIR/jojo repo" manifest dir
   mkdir -p "$repo"
   : > "$LOG"
@@ -1220,12 +1222,16 @@ jojo_tui() (
   reject() { if "$@"; then echo "Unexpected success: $*" >&2; exit 1; fi; }
   launch --help > "$TEST_DIR/jojo-help"
   grep -q -- '--jojo MODEL' "$TEST_DIR/jojo-help"
-  reject launch --jojo
+  reject launch --jojo </dev/null 2> "$TEST_DIR/no-choice"
+  grep -q -- '--jojo MODEL' "$TEST_DIR/no-choice"
+  reject python3 "$REPO_DIR/tests/jojo-tty.py" '' --cwd "$repo" --jojo --count 2
+  reject launch --jojo ''
   reject launch --jojo 'bad model'
   reject launch --jojo mini --count 9
   reject launch --jojo mini --kind unsupported
   (unset HERDR_WORKSPACE_ID HERDR_TAB_ID HERDR_PANE_ID; reject launch --jojo mini)
   [[ $(grep -c 'tab create' "$LOG") == 0 ]]
+  [[ ! -e "$repo/.fangyang" ]]
   touch "$TEST_DIR/reject-jojo-ui"
   reject launch --jojo haiku > "$TEST_DIR/partial"
   manifest="$(sed -n 's/^manifest:  //p' "$TEST_DIR/partial")"
@@ -1233,9 +1239,12 @@ jojo_tui() (
   reject review dispatch
   rm "$TEST_DIR/reject-jojo-ui"
   : > "$LOG"
-  launch --kind opencode --jojo provider/mini:free > "$TEST_DIR/stands"
+  python3 "$REPO_DIR/tests/jojo-tty.py" provider/mini:free --cwd "$repo" --owner jojo \
+    --count 2 --tasks api,ui --kind opencode --jojo > "$TEST_DIR/stands"
   manifest="$(sed -n 's/^manifest:  //p' "$TEST_DIR/stands")"
   dir="${manifest%/*}"
+  grep -qx '#jojo_kind=opencode' "$manifest"
+  grep -qx '#jojo_model=provider/mini:free' "$manifest"
   [[ $(grep -c '^agent start .* --kind opencode .* -- --model provider/mini:free$' "$LOG") == 2 ]]
   [[ $(grep -c 'tab rename' "$LOG") == 0 ]]
   grep -q 'TODO_JOJO' "$dir/jojo-ui-task.md"
@@ -1253,7 +1262,11 @@ jojo_tui() (
   reject review retry unknown 'unknown stand'
   reject review retry '' 'missing target'
   reject review retry jojo-ui '   '
-  echo 'API tests pass' > "$dir/jojo-api-r0.report.md"
+  printf '阻塞已解除\nAPI tests pass\nline 3\nline 4\nhidden line 5\n' > "$dir/jojo-api-r0.report.md"
+  reject review status > "$TEST_DIR/brief"
+  grep -qF '阻塞已解除' "$TEST_DIR/brief"
+  grep -qF 'line 4' "$TEST_DIR/brief"
+  reject grep -qF 'hidden line 5' "$TEST_DIR/brief"
   review accept jojo-api 'checked API'
   reject review status
   review retry jojo-ui 'missing test results'
@@ -1262,11 +1275,21 @@ jojo_tui() (
   [[ $(grep -c '^agent prompt jojo-ui ' "$LOG") == 3 ]]
   [[ $(grep -c '^agent prompt jojo-api ' "$LOG") == 1 ]]
   grep -qF 'jojo-ui-r2.report.md' "$LOG"
+  python3 -c 'print("长日志" * 10000)' > "$dir/jojo-ui-r2.report.md"
+  LC_ALL=C reject review status > "$TEST_DIR/brief"
+  grep -qF 'see report' "$TEST_DIR/brief"
+  [[ $(wc -c < "$TEST_DIR/brief") -lt 300 ]]
+  reject grep -qF 'API tests pass' "$TEST_DIR/brief"
   echo 'UI tests pass' > "$dir/jojo-ui-r2.report.md"
   review accept jojo-ui 'checked empty case'
   review status
   grep -qx 'checked empty case' "$dir/jojo-ui.accepted.md"
-  bash "$REPO_DIR/scripts/harvest.sh" --manifest "$manifest"
+  bash "$REPO_DIR/scripts/harvest.sh" --manifest "$manifest" --wait 500 > "$TEST_DIR/brief"
+  grep -qF 'jojo-ui: idle' "$TEST_DIR/brief"
+  grep -q '^agent wait jojo-ui --until idle --until done --until blocked --timeout 500$' "$LOG"
+  reject grep -q '^agent read ' "$LOG"
+  bash "$REPO_DIR/scripts/harvest.sh" --manifest "$manifest" --lines 8
+  grep -qx 'agent read jojo-ui --lines 8' "$LOG"
   [[ $(grep -c 'tab close' "$LOG") == 0 ]]
   bash "$REPO_DIR/scripts/fanout.sh" --cwd "$repo" --count 1 --owner jojo --jojo haiku
   grep -q '^agent start jojo-star-platinum --kind claude .* -- --model haiku$' "$LOG"
@@ -1276,6 +1299,18 @@ if [[ $? == 0 ]]; then
   pass "JOJO dispatch and review"
 else
   fail "JOJO dispatch and review"; cat "$TEST_DIR/t44-out.txt"
+fi
+
+echo "== T45: installed skill includes the guide and JOJO workflow =="
+installed="$TEST_DIR/放羊了 skill"
+if bash "$REPO_DIR/install.sh" --no-link --dest "$installed" > "$TEST_DIR/install-out.txt" &&
+   cmp "$REPO_DIR/HERDR_TUI.md" "$installed/HERDR_TUI.md" &&
+   cmp "$REPO_DIR/templates/stand-task.md" "$installed/templates/stand-task.md" &&
+   "$installed/scripts/fanout.sh" --help > "$TEST_DIR/installed-help" &&
+   "$installed/scripts/jojo.sh" --help >> "$TEST_DIR/installed-help"; then
+  pass "installed skill and JOJO commands"
+else
+  fail "install skill and JOJO commands"
 fi
 
 echo

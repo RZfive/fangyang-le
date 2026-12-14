@@ -117,20 +117,30 @@ harvest --manifest "$manifest" --close-tab > /dev/null
 ! grep -q 'tab.close' "$TEST_DIR/app.log"
 
 jojo() { bash "$REPO_DIR/scripts/jojo.sh" "$@"; }
+pick() { python3 "$REPO_DIR/tests/jojo-tty.py" "$1" --cwd "$TEST_DIR/repo with spaces" --jojo --count 2 --tasks api,ui; }
 reject jojo dispatch "$manifest"
 : > "$TEST_DIR/app.log"
 : > "$TEST_DIR/core.log"
+export FANGYANG_JOJO_MODELS='first, mini'
+reject fanout --jojo --count 2 </dev/null 2> "$TEST_DIR/no-choice"
+grep -q -- '--jojo MODEL' "$TEST_DIR/no-choice"
+reject pick ''
+reject pick '3'
+reject pick 'bad model'
 reject fanout --jojo '--help'
 reject fanout --jojo 'small --extra'
 reject fanout --jojo mini --kind unsupported
 jq -es 'all(.[]; .[0] != "do")' "$TEST_DIR/app.log" >/dev/null
-fanout --jojo mini --count 2 --tasks api,ui > "$TEST_DIR/jojo"
+pick 2 > "$TEST_DIR/jojo" 2> "$TEST_DIR/choices"
+grep -qF '2) mini' "$TEST_DIR/choices"
+unset FANGYANG_JOJO_MODELS
 stands="$(LC_ALL=C sed -n 's/^manifest:  //p' "$TEST_DIR/jojo")"
 dir="${stands%/*}"
 jq -es 'map(select(.[0] == "do")) | length == 2 and
   all(.[]; (.[index("--argv") + 1] | fromjson | .[-3:]) == ["--no-daemon","--model","mini"])' \
   "$TEST_DIR/app.log" >/dev/null
 grep -qx '#jojo_model=mini' "$stands"
+grep -qx '#jojo_kind=codex' "$stands"
 grep -q TODO_JOJO "$dir/api-task.md"
 echo 'Implement API and run tests' > "$dir/api-task.md"
 reject jojo dispatch "$stands"
@@ -152,21 +162,33 @@ jojo dispatch "$stands"
 [[ $(grep -c '^send t2 ' "$TEST_DIR/core.log") == 1 ]]
 [[ $(grep -c '^send t3 ' "$TEST_DIR/core.log") == 2 ]]
 grep -qF "api-r0.report.md" "$TEST_DIR/core.log"
-echo 'API evidence' > "$dir/api-r0.report.md"
-echo 'UI evidence' > "$dir/ui-r0.report.md"
-reject jojo status "$stands"
+printf 'API evidence\nTests passed\n\nfull API log\n' > "$dir/api-r0.report.md"
+printf 'UI evidence\r\n\r\nfull UI log\r\n' > "$dir/ui-r0.report.md"
+reject jojo status "$stands" > "$TEST_DIR/brief"
+grep -qF 'API evidence' "$TEST_DIR/brief"
+grep -qF 'Tests passed' "$TEST_DIR/brief"
+grep -qF 'UI evidence' "$TEST_DIR/brief"
+reject grep -q 'full .* log' "$TEST_DIR/brief"
 jojo accept "$stands" api 'verified API tests'
 reject jojo retry "$stands" api 'already accepted'
 jojo retry "$stands" ui 'check empty result'
 grep -qx 'check empty result' "$dir/ui-r1.request.md"
 reject jojo accept "$stands" ui 'old report must not count'
+reject jojo status "$stands" > "$TEST_DIR/brief"
+reject grep -q 'evidence' "$TEST_DIR/brief"
+grep -qF 'awaiting report (round 1)' "$TEST_DIR/brief"
 echo 'UI revised' > "$dir/ui-r1.report.md"
 jojo accept "$stands" ui 'verified rendering'
 jojo status "$stands" > "$TEST_DIR/accepted"
 grep -qx 'Accepted: 2/2' "$TEST_DIR/accepted"
 [[ $(grep -c '^send t2 ' "$TEST_DIR/core.log") == 1 ]]
 [[ $(grep -c '^send t3 ' "$TEST_DIR/core.log") == 3 ]]
-harvest --manifest "$stands" > "$TEST_DIR/harvest"
+harvest --manifest "$stands" --wait 500 > "$TEST_DIR/harvest"
+grep -qx 'ui: idle (t3)' "$TEST_DIR/harvest"
+grep -qx 'wait --timeout 1 t3' "$TEST_DIR/core.log"
+reject grep -q '^read ' "$TEST_DIR/core.log"
+harvest --manifest "$stands" --lines 8 > "$TEST_DIR/harvest"
+grep -qx 'read --lines 8 t3' "$TEST_DIR/core.log"
 grep -qx 'output from t3' "$TEST_DIR/harvest"
 [[ $(grep -c 'pane.close' "$TEST_DIR/app.log") == 0 ]]
 fanout --jojo mini --count 8 > "$TEST_DIR/roster"

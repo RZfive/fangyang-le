@@ -6,10 +6,11 @@ source "$SCRIPT_DIR/../lib/herdr-backend.sh"
 
 usage() {
   cat <<'EOF'
-Start with fanout.sh --jojo MODEL [--kind KIND] [--count N] [--tasks LIST].
+Start with fanout.sh --jojo [MODEL] [--kind KIND] [--count N] [--tasks LIST].
+Choose the stand model in chat first, or omit MODEL at a terminal to choose there.
 Fill in the generated *-task.md files, then run from the controller:
   jojo.sh dispatch MANIFEST                  Send all unsent tasks
-  jojo.sh status MANIFEST                    Exit 0 only when all stands are accepted
+  jojo.sh status MANIFEST                    Show current briefs. Exit 0 only when all are accepted
   jojo.sh retry MANIFEST NAME "feedback"     Return one task to its stand (at most twice)
   jojo.sh accept MANIFEST NAME "evidence"    Record independent verification of this round
 EOF
@@ -62,7 +63,7 @@ send_task() {
   [[ ! -e "$report" ]] || die "$name already has a report for round $next"
   # Reserve this round before sending so a repeated dispatch cannot enqueue it twice.
   (set -C; printf '%s\n' "$feedback" > "$request") || die "round $next already dispatched for $name"
-  prompt="You are a JOJO stand. Read \"$task\" and \"$request\". Execute and test within scope. Write this round's evidence to \"$report\". Do not commit, push, delegate or approve your work."
+  prompt="You are a JOJO stand. Read \"$task\" and \"$request\". Investigate, implement, test and fix failures within scope. Write a brief (risks or decisions, changes, tests, max 4 lines and 768 bytes), a blank line and full evidence to \"$report\". Do not commit, push, delegate or approve your work."
   if [[ "$backend" == app ]]; then
     fangyang_desktop_command hc send "$terminal" "$prompt"
   else
@@ -72,6 +73,16 @@ send_task() {
     die "send failed for $name. Inspect the pane before retrying."
   }
   printf '%s: sent round %s\n' "$name" "$next"
+}
+
+# Only show the first paragraph of this round's report. Drop an oversized
+# line whole so even a very long UTF-8 log line cannot leak a partial character.
+report_brief() {
+  head -c 769 "$1" | LC_ALL=C awk '
+    /^[[:space:]]*$/ || /^---[[:space:]]*$/ { exit }
+    NR > 4 || (size += length($0) + 1) > 769 { print "  … [see report]"; exit }
+    { gsub(/[[:cntrl:]]/, " "); print "  " $0 }
+  '
 }
 
 # Validate the entire roster before sending anything. In particular, a partial
@@ -119,7 +130,8 @@ for phase in "${passes[@]}"; do
           printf '%s: accepted (round %s)\n' "$name" "$round"
           accepted=$((accepted + 1))
         else
-          printf '%s: review %s\n' "$name" "$report"
+          printf '%s: review %s\n' "$name" "${report##*/}"
+          report_brief "$report"
         fi ;;
       retry|accept)
         (( round >= 0 )) || die "$name has not received a task"

@@ -40,6 +40,7 @@ install_files() {
   local dest="$2"
   mkdir -p "$dest"
   cp "$src/SKILL.md" "$dest/SKILL.md"
+  cp "$src/HERDR_TUI.md" "$dest/HERDR_TUI.md"
   cp "$src/install.sh" "$dest/install.sh"
   if [[ -f "$src/README.md" ]]; then cp "$src/README.md" "$dest/README.md"; fi
   if [[ -f "$src/bootstrap.sh" ]]; then cp "$src/bootstrap.sh" "$dest/bootstrap.sh"; fi

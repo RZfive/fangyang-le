@@ -28,6 +28,7 @@ fangyang_app_fanout() {
     option="$1"
     case "$option" in
       --count|--kind|--label|--owner|--work|--cwd|--tasks|--tasks-dir|--jojo)
+        if [[ "$option" == --jojo ]] && jojo_needs_choice "$@"; then jojo_model='?'; shift; continue; fi
         [[ $# -ge 2 && -n "$2" ]] || { fangyang_app_error "$option needs a value"; return 2; }
         case "$option" in
           --count) count="$2" ;; --kind) kind="$2" ;; --label) label="$2" ;;
@@ -41,6 +42,7 @@ fangyang_app_fanout() {
         printf 'Usage (Herdr App): fanout.sh [--count N] [--kind KIND] [--label LABEL]\n'
         printf '  [--owner NAME] [--work TEXT] [--cwd PATH] [--tasks LIST] [--tasks-dir PATH]\n'
         printf '  [--jojo MODEL]  Run stands with this model (codex/claude/opencode/gemini).\n'
+        printf '  [--jojo]        Choose before launch. FANGYANG_JOJO_MODELS lists optional comma-separated IDs.\n'
         return 0 ;;
       *) fangyang_app_error "unsupported fanout option $option; see fanout.sh --help"; return 2 ;;
     esac
@@ -93,7 +95,9 @@ fangyang_app_fanout() {
     claude-code) kind=claude ;;
     cursor) kind=agent ;;
   esac
-  if [[ -n "$jojo_model" ]]; then jojo_validate "$kind" "$jojo_model"; fi
+  if [[ -n "$jojo_model" ]]; then
+    jojo_model="$(jojo_resolve_model "$kind" "$jojo_model" "$count")" || return 2
+  fi
   worker_bin="$(type -P "$kind")" || { fangyang_app_error "agent executable not on PATH: $kind"; return 2; }
   launch=("$worker_bin")
   if [[ "$kind" == codex ]]; then launch+=(--no-daemon); fi
@@ -107,7 +111,7 @@ fangyang_app_fanout() {
   fi
   manifest="$tasks_dir/agents.tsv"
   printf 'name\tpane\ttab\tworkspace\tterminal\n#backend=app\n' > "$manifest"
-  if [[ -n "$jojo_model" ]]; then jojo_manifest "$manifest" "$jojo_model" "$count" "$caller"; fi
+  if [[ -n "$jojo_model" ]]; then jojo_manifest "$manifest" "$jojo_model" "$count" "$caller" "$kind"; fi
   printf 'backend:   app\nworkspace: %s\nkind:      %s\nmanifest:  %s\n' "$space" "$kind" "$manifest"
 
   cols=$(( (count + 1) / 2 ))
@@ -136,7 +140,11 @@ fangyang_app_fanout() {
     if (( index < cols )); then top_panes+=("$pane"); fi
     name="${names[$index]}"
     printf '%s\t%s\t%s\t%s\t%s\n' "$name" "$pane" "$tab" "$space" "$terminal" >> "$manifest"
-    printf '  %-16s %s  %s\n' "$name" "$terminal" "$tasks_dir/$name-task.md"
+    if [[ -n "$jojo_model" ]]; then
+      printf '  %-16s %s\n' "$name" "$terminal"
+    else
+      printf '  %-16s %s  %s\n' "$name" "$terminal" "$tasks_dir/$name-task.md"
+    fi
   done
 
   if [[ -n "$jojo_model" ]]; then
@@ -150,7 +158,7 @@ fangyang_app_fanout() {
 }
 
 fangyang_app_harvest() {
-  local manifest="$1" wait_ms="$2" lines="$3" close="$4" close_tab="$5"
+  local manifest="$1" wait_ms="$2" lines="$3" close="$4" close_tab="$5" status_only="${6:-0}"
   local name pane tab space terminal status info location unsafe=0 seen=0 seconds
   local -a panes=()
   [[ "$wait_ms" =~ ^[0-9]{1,9}$ && "$lines" =~ ^[0-9]{1,9}$ ]] || {
@@ -164,21 +172,30 @@ fangyang_app_harvest() {
     if ! [[ "$terminal" =~ ^t[a-z0-9]+$ && -n "$pane" && -n "$tab" && -n "$space" ]]; then
       fangyang_app_error "invalid manifest row for $name"; return 2
     fi
-    printf '\nagent: %s (%s)\n' "$name" "$terminal"
+    if (( ! status_only )); then printf '\nagent: %s (%s)\n' "$name" "$terminal"; fi
     if ! info="$(fangyang_app_terminal "$terminal" "$space" "$tab")"; then
       printf 'Cannot verify %s in this core session. No panes will be closed.\n' "$terminal" >&2
       unsafe=1
       continue
     fi
     if (( seconds > 0 )) && [[ "$(jq -r '.state' <<< "$info")" == live ]]; then
-      fangyang_desktop_command hc wait --timeout "$seconds" "$terminal" || true
+      if (( status_only )); then
+        fangyang_desktop_command hc wait --timeout "$seconds" "$terminal" >/dev/null ||
+          printf '%s: wait failed or timed out\n' "$name" >&2
+      else
+        fangyang_desktop_command hc wait --timeout "$seconds" "$terminal" || true
+      fi
       if ! info="$(fangyang_app_terminal "$terminal" "$space" "$tab")"; then
         unsafe=1; continue
       fi
     fi
     status="$(jq -r 'if .state == "finished" then "finished" else (.status.state // "unknown") end' <<< "$info")"
-    printf 'status: %s\n' "$status"
-    fangyang_desktop_command hc read --lines "$lines" "$terminal" || unsafe=1
+    if (( status_only )); then
+      printf '%s: %s (%s)\n' "$name" "$status" "$terminal"
+    else
+      printf 'status: %s\n' "$status"
+      fangyang_desktop_command hc read --lines "$lines" "$terminal" || unsafe=1
+    fi
     if (( close || close_tab )) && [[ "$status" != finished ]]; then
       case "$status" in
         idle|done|blocked|error)
@@ -203,8 +220,8 @@ fangyang_app_harvest() {
       fangyang_desktop_command herdr-app do pane.close --pane "$pane" >/dev/null || return 1
       printf 'closed worker pane: %s\n' "$pane"
     done
-  else
-    LC_ALL=C printf '\nNo panes closed. After review and confirmation: %q --manifest %q --close-tab\n' "$SCRIPT_DIR/harvest.sh" "$manifest"
+  elif (( ! status_only )); then
+    (export LC_ALL=C; printf '\nNo panes closed. After review and confirmation: %q --manifest %q --close-tab\n' "$SCRIPT_DIR/harvest.sh" "$manifest")
   fi
   return "$unsafe"
 }

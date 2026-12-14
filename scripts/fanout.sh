@@ -46,8 +46,9 @@ Options:
   --count N        Number of agents, 2-8 (1-8 for JOJO, default: 4)
   --kind KIND      Agent kind; "auto" = same kind as this pane's agent,
                    e.g. claude spawns claude, opencode spawns opencode (default: auto)
-  --jojo MODEL     Run 1–8 stands with this model, leaving review to the
-                   current controller (codex/claude/opencode/gemini)
+  --jojo MODEL     Pin the worker model for 1–8 stands (codex/claude/opencode/gemini).
+  --jojo           Choose it interactively before launch. Optional comma-separated
+                   FANGYANG_JOJO_MODELS lists choices. The current agent directs and reviews.
   --label LABEL    Tab label (default: "<owner>的羊圈 · <work>"); the controller's
                    own tab is renamed to "<owner> · <work>" to pair with it
                    (the original label is recorded in the manifest and restored
@@ -106,7 +107,8 @@ while [[ $# -gt 0 ]]; do
     --count) COUNT="$2"; shift 2 ;;
     --kind) KIND="$2"; shift 2 ;;
     --jojo)
-      [[ -n "${2:-}" ]] || { echo '--jojo needs a model ID.' >&2; exit 2; }
+      if jojo_needs_choice "$@"; then JOJO_MODEL='?'; shift; continue; fi
+      [[ -n "$2" ]] || { echo '--jojo needs a model ID.' >&2; exit 2; }
       JOJO_MODEL="$2"; shift 2 ;;
     --label) LABEL="$2"; LABEL_EXPLICIT=1; shift 2 ;;
     --owner) OWNER="$2"; shift 2 ;;
@@ -413,7 +415,7 @@ if [[ -z "$KIND" || "$KIND" == "auto" ]]; then
   KIND="$SELF_KIND"
 fi
 if [[ -n "$JOJO_MODEL" ]]; then
-  jojo_validate "$KIND" "$JOJO_MODEL"
+  JOJO_MODEL="$(jojo_resolve_model "$KIND" "$JOJO_MODEL" "$COUNT")" || exit 2
 fi
 
 # Rule 3: task files live INSIDE the repo (cwd), not /tmp.
@@ -604,7 +606,7 @@ printf 'name\tpane\ttab\tworkspace\n' > "$MANIFEST"
 # "#"-prefixed metadata lines are ignored by harvest's TSV parser.
 printf '%s\n' "$MODE_META" >> "$MANIFEST"
 if [[ -n "$JOJO_MODEL" ]]; then
-  jojo_manifest "$MANIFEST" "$JOJO_MODEL" "$COUNT" "$HERDR_PANE_ID"
+  jojo_manifest "$MANIFEST" "$JOJO_MODEL" "$COUNT" "$HERDR_PANE_ID" "$KIND"
 fi
 if [[ -n "$DBZ_TIER" ]]; then
   printf '#dbz_tier=%s\n#dbz_owner=%s\n' "$DBZ_TIER" "$DBZ_OWNER" >> "$MANIFEST"
@@ -632,7 +634,9 @@ if (( CTRL_RENAMED )); then
 fi
 
 echo "manifest:  $MANIFEST"
-echo "tasks:     write per-agent task files to $TASKS_DIR/<name>-task.md (repo-relative; avoids /tmp permission prompts)"
+if [[ -z "$JOJO_MODEL" ]]; then
+  echo "tasks:     write per-agent task files to $TASKS_DIR/<name>-task.md (repo-relative; avoids /tmp permission prompts)"
+fi
 echo "agents:"
 
 # Isolation: sheep names carry the owner prefix so flocks sharing one
